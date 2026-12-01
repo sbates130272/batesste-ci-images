@@ -29,7 +29,7 @@ carries is pinned in qemu-minimal, which builds it; see
 [![Ubuntu 26.04](https://img.shields.io/badge/Ubuntu-26.04-E95420)](https://hub.docker.com/_/ubuntu)
 [![ROCm 10.2](https://img.shields.io/badge/ROCm-10.2-006F62)](https://rocm.docs.amd.com/)
 [![CUDA 13.5](https://img.shields.io/badge/CUDA-13.5-76B900)](https://developer.nvidia.com/cuda-toolkit)
-[![QEMU v11.1.3](https://img.shields.io/badge/QEMU-v11.1.3-FF6600)](https://gitlab.com/qemu-project/qemu/-/tags/v11.1.3)
+[![QEMU v11.1.4](https://img.shields.io/badge/QEMU-v11.1.4-FF6600)](https://gitlab.com/qemu-project/qemu/-/tags/v11.1.4)
 [![NIXL v1.5.2](https://img.shields.io/badge/NIXL-v1.5.2-76B900)](https://github.com/ai-dynamo/nixl/releases/tag/v1.5.2)
 [![Abseil 20250814.2](https://img.shields.io/badge/Abseil-20250814.2-4285F4)](https://github.com/abseil/abseil-cpp/releases/tag/20250814.2)
 [![gRPC v1.73.0](https://img.shields.io/badge/gRPC-v1.73.0-244C5A)](https://github.com/grpc/grpc/releases/tag/v1.73.0)
@@ -37,14 +37,14 @@ carries is pinned in qemu-minimal, which builds it; see
 
 **Pinned Commits**
 
-[![Libvfio-User 8276998](https://img.shields.io/badge/Libvfio--User-8276998-FF6600)](https://gitlab.com/qemu-project/libvfio-user/-/commit/827699874352e8e31d33e45c5877016f7619e87d)
-[![QEMU-Minimal fddac6f](https://img.shields.io/badge/QEMU--Minimal-fddac6f-FF6600)](https://github.com/sbates130272/qemu-minimal/commit/fddac6f2c69e0782228ead604f03d244ec065443)
+[![Libvfio-User 196eb17](https://img.shields.io/badge/Libvfio--User-196eb17-FF6600)](https://gitlab.com/qemu-project/libvfio-user/-/commit/196eb1787f59c0be810198b7cee20c1484c8fc68)
+[![QEMU-Minimal b77378b](https://img.shields.io/badge/QEMU--Minimal-b77378b-FF6600)](https://github.com/sbates130272/qemu-minimal/commit/b77378b1c020fc55c63e3aa8f69cf8d799e4d7d9)
 [![ROCm-ERNIC bd90234](https://img.shields.io/badge/ROCm--ERNIC-bd90234-006F62)](https://github.com/ROCm/rocm-ernic/commit/bd902345b0f8f3863f535a0a09da9f21ce744737)
 [![Rocjitsu 986a5c8](https://img.shields.io/badge/Rocjitsu-986a5c8-006F62)](https://github.com/ROCm/rocm-systems/commit/986a5c8e6580c5cdf7f367a13d23a371823d5354)
 [![SDXI dfd76f2](https://img.shields.io/badge/SDXI-dfd76f2-006F62)](https://github.com/ROCm/rocm-systems/commit/dfd76f23f6f10561333fc0a9a9f23e9f3b255c04)
 [![SPDK 18d1d8d](https://img.shields.io/badge/SPDK-18d1d8d-00A3E0)](https://github.com/mmgaggle/spdk/commit/18d1d8dab4f2020e10349009e69f94d47de100f9)
 [![Fio d2dcd7e](https://img.shields.io/badge/Fio-d2dcd7e-4B8BBE)](https://github.com/axboe/fio/commit/d2dcd7e053d1902d2420f151c83990e6acdd9f8c)
-[![UCX 79ecdbd](https://img.shields.io/badge/UCX-79ecdbd-4B8BBE)](https://github.com/openucx/ucx/commit/79ecdbdec77290d5d4c3ec95a27e7e2289e5c811)
+[![UCX 221bb2a](https://img.shields.io/badge/UCX-221bb2a-4B8BBE)](https://github.com/openucx/ucx/commit/221bb2a2f70539f9e51bca4a5bff1d88249e2bca)
 [![Etcd-Cpp-Apiv3 7c6e714](https://img.shields.io/badge/Etcd--Cpp--Apiv3-7c6e714-419EDA)](https://github.com/etcd-cpp-apiv3/etcd-cpp-apiv3/commit/7c6e714f188f9576e25e0350cac4181139eec23e)
 
 <!-- END PINNED BADGES -->
