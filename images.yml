@@ -856,24 +856,45 @@ images:
     base: ubuntu-base
     artifact: true
     vars:
-      # A fork, and not a temporary embarrassment: upstream SPDK v26.05 added
-      # the Key Value command set to the NVMe *initiator* only
-      # (include/spdk/nvme_kv.h). The target-side kvdev layer, module/kvdev/
-      # and nvmf_subsystem_add_kv_ns exist nowhere upstream, so no spdk/spdk ref
-      # can serve a KV namespace to a guest and there is no upstream variant to
-      # offer. This is the tree ROCm/rocm-xio PR #183 proved the KV path on.
+      # Upstream, as of the NVIDIA target-side KV series. This pinned
+      # mmgaggle/spdk@rados-nkv for as long as the Key Value command set existed
+      # on the NVMe *initiator* only (include/spdk/nvme_kv.h) and no spdk/spdk
+      # ref could serve a KV namespace to a guest. That is no longer true:
       #
-      # version-scrub.sh follows whichever branch spdk_branch names, so expect
-      # the pin to move while the work is out of tree. Retire the fork -- repo,
-      # branch and this comment -- when the kvdev series lands upstream.
+      #   module/bdev/kvmalloc    the KV bdev, memory backed (938c40ac,
+      #                           ben@nvidia.com, 2026-09-17)
+      #   lib/nvmf/subsystem.c    takes CSI_KV off the bdev, so plain
+      #                           nvmf_subsystem_add_ns makes a KV namespace
+      #   lib/nvmf/ctrlr.c        KV IOCS identify, and every KV opcode routed
+      #                           through passthru
+      #
+      # What upstream does not have is the fork's kvdev layer (so the RPC names
+      # moved -- see entrypoint.sh), its rados KV backend, its KV Exec vendor
+      # opcode, or any KV host: test/nvmf/target/kv.sh drives the kernel nvme
+      # driver over TCP and reads identify pages, so it never issues a KV Store
+      # and could not run over vfio-user. This image vendors kv-host.c for that.
+      #
+      # Nothing upstream tests KV over vfio-user: test/nvmf/target/kv.sh is
+      # TCP, so the series landed complete for the transports that take a
+      # transfer length from the capsule's SGL and incomplete for the one that
+      # does not. vfio-user sized every KV command as block I/O and mapped a
+      # single byte; vfio-user-kv-length.patch is what fixes that here, and it
+      # belongs upstream. The image's own --kv-check is the only standing proof
+      # of this combination anywhere -- it is what caught the bug; ROCm/
+      # rocm-xio PR #183 proved the path on the fork.
+      #
+      # master and not v26.09, which also carries the KV series: upstream's
+      # vfu_setup_device_dma() takes a max_regions argument on master only, and
+      # taking it is what retired vfu-max-dma-regions.patch. version-scrub.sh
+      # follows whichever branch spdk_branch names, so this moves with master.
       spdk_repo:
-        value: https://github.com/mmgaggle/spdk.git
+        value: https://github.com/spdk/spdk.git
         env: SPDK_REPO
       spdk_branch:
-        value: rados-nkv
+        value: master
         env: SPDK_BRANCH
       spdk_commit:
-        value: 18d1d8dab4f2020e10349009e69f94d47de100f9
+        value: ba68c8a9623308bcd1184b06943aa1a6bdaaffb8
         env: SPDK_COMMIT
       # Empty means "use the submodule", which is the default and the whole
       # reason this image does not layer on ubuntu-libvfio-user. The
@@ -911,11 +932,16 @@ images:
       #
       # This is a forward move on the submodule's own tree, not a cross-tree
       # swap -- which is what makes it buildable at all. The submodule is plain
-      # nutanix/libvfio-user (.gitmodules), pinned at f922ada, and the fork
-      # branch is 35 commits further along the same master plus the doorbell
-      # series. The header comment above says SPDK builds only against
-      # libvfio-user's spdk branch; that is why this is a variant and not a bump
-      # of the default, and why the variant is allowed to fail on its own.
+      # nutanix/libvfio-user (.gitmodules), pinned at 37491ed9 on upstream
+      # master, and the fork branch is 8 commits further along the same master
+      # (0 behind) plus the doorbell series. The header comment above says SPDK
+      # builds only against libvfio-user's spdk branch; that is why this is a
+      # variant and not a bump of the default, and why the variant is allowed to
+      # fail on its own.
+      #
+      # Re-check that "8 ahead, 0 behind" whenever spdk_commit moves far: the
+      # submodule moves with it, and a fork pin that falls *behind* it would be
+      # a backward jump rather than the forward move this relies on.
       sbates-fork:
         suffix: "-sbates-fork"
         description: >-
@@ -1119,13 +1145,12 @@ badges:
           short: true
           colour: 006F62
           link: https://github.com/ROCm/rocm-systems/commit/{value}
-        # Links into the fork, not spdk/spdk: the commit only exists there.
         - label: SPDK
           target: ubuntu-spdk-libvfio-user
           var: spdk_commit
           short: true
           colour: 00A3E0
-          link: https://github.com/mmgaggle/spdk/commit/{value}
+          link: https://github.com/spdk/spdk/commit/{value}
         - label: Fio
           target: ubuntu-cuda-rocm-fio
           var: fio_commit

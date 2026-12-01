@@ -42,7 +42,7 @@ carries is pinned in qemu-minimal, which builds it; see
 [![ROCm-ERNIC bd90234](https://img.shields.io/badge/ROCm--ERNIC-bd90234-006F62)](https://github.com/ROCm/rocm-ernic/commit/bd902345b0f8f3863f535a0a09da9f21ce744737)
 [![Rocjitsu 986a5c8](https://img.shields.io/badge/Rocjitsu-986a5c8-006F62)](https://github.com/ROCm/rocm-systems/commit/986a5c8e6580c5cdf7f367a13d23a371823d5354)
 [![SDXI dfd76f2](https://img.shields.io/badge/SDXI-dfd76f2-006F62)](https://github.com/ROCm/rocm-systems/commit/dfd76f23f6f10561333fc0a9a9f23e9f3b255c04)
-[![SPDK 18d1d8d](https://img.shields.io/badge/SPDK-18d1d8d-00A3E0)](https://github.com/mmgaggle/spdk/commit/18d1d8dab4f2020e10349009e69f94d47de100f9)
+[![SPDK ba68c8a](https://img.shields.io/badge/SPDK-ba68c8a-00A3E0)](https://github.com/spdk/spdk/commit/ba68c8a9623308bcd1184b06943aa1a6bdaaffb8)
 [![Fio d2dcd7e](https://img.shields.io/badge/Fio-d2dcd7e-4B8BBE)](https://github.com/axboe/fio/commit/d2dcd7e053d1902d2420f151c83990e6acdd9f8c)
 [![UCX 221bb2a](https://img.shields.io/badge/UCX-221bb2a-4B8BBE)](https://github.com/openucx/ucx/commit/221bb2a2f70539f9e51bca4a5bff1d88249e2bca)
 [![Etcd-Cpp-Apiv3 7c6e714](https://img.shields.io/badge/Etcd--Cpp--Apiv3-7c6e714-419EDA)](https://github.com/etcd-cpp-apiv3/etcd-cpp-apiv3/commit/7c6e714f188f9576e25e0350cac4181139eec23e)
@@ -138,14 +138,14 @@ and pushing of these images.
   binds its ordinary `nvme` PCI driver to a PCIe endpoint. Contrast
   `ubuntu-rocm-ernic`, which serves real NVMe-oF over an RDMA NIC — both run
   side by side in qemu-minimal's `xio` stack. It is the storage counterpart to
-  that NIC and to `ubuntu-rocm-rocjitsu`'s GPU. Built from
-  `mmgaggle/spdk@rados-nkv`
-  because upstream SPDK v26.05 added the KV command set to the NVMe
-  *initiator* only — the target-side `kvdev` layer exists nowhere upstream, so
-  the fork is the only tree that can serve a KV namespace. Layered on
-  `ubuntu-base` rather than `ubuntu-libvfio-user`, since SPDK's vfio-user
-  target needs libvfio-user's own `spdk` branch from its submodule. No Ceph:
-  built without `--with-rbd`, which leaves `kvdev_mem` and drops `kvdev_rados`.
+  that NIC and to `ubuntu-rocm-rocjitsu`'s GPU. Built from `spdk/spdk@master`,
+  which carries the target-side KV command set as of the NVIDIA
+  `module/bdev/kvmalloc` series; this image tracked `mmgaggle/spdk@rados-nkv`
+  until then, since upstream SPDK v26.05 had KV on the NVMe *initiator* only.
+  Layered on `ubuntu-base` rather than `ubuntu-libvfio-user`, since SPDK's
+  vfio-user target needs libvfio-user's own `spdk` branch from its submodule.
+  No Ceph: built without `--with-rbd`, which costs nothing now that the only KV
+  bdev upstream is memory backed. RDMA is built in but not exercised here.
   See `ubuntu-spdk-libvfio-user/` for details.
 
 ### rocjitsu vfio-user mode

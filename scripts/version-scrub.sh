@@ -285,11 +285,11 @@ if check_nonempty "$SDXI_LATEST" "SDXI HEAD" \
 fi
 
 echo "==> Fetching latest SPDK HEAD..."
-# SPDK tracks a *fork* branch (mmgaggle/spdk@rados-nkv) because the target-side
-# KV command set exists nowhere upstream. A fork branch can be force-pushed or
-# deleted under us, so both the repo and the branch are read from the pin rather
-# than hardcoded: retargeting at spdk/spdk once the KV work lands upstream is
-# then an images.yml edit, not a change here.
+# SPDK tracks spdk/spdk@master. It tracked mmgaggle/spdk@rados-nkv until the
+# NVIDIA target-side KV series landed upstream; reading both the repo and the
+# branch from the pin rather than hardcoding them is what made that retarget an
+# images.yml edit and not a change here, and it is why this still works if the
+# pin ever has to move to a release tag or back onto a fork.
 SPDK_REPO_URL=$(current_pin ubuntu-spdk-libvfio-user spdk_repo)
 SPDK_SLUG=${SPDK_REPO_URL#https://github.com/}
 SPDK_SLUG=${SPDK_SLUG%.git}

@@ -24,10 +24,22 @@ ENV DEBIAN_FRONTEND=noninteractive
 # tree wants; this list is what the build is known to need, so a pkgdep.sh that
 # changes upstream cannot silently drop a requirement.
 #
+# python3-yaml is a *build* dependency, not a run-time one, and a recent
+# addition: upstream now generates include/spdk_internal/rpc_autogen.h with
+# scripts/genrpc.py as the first step of `make`, and that imports yaml. Without
+# it the build stops at "ModuleNotFoundError: No module named 'yaml'" before a
+# single object is compiled -- which is how the move to spdk/spdk first failed
+# here, because pkgdep.sh does not supply it either.
+#
 # Deliberately absent: librados-dev/librbd-dev. Without them configure leaves
-# CONFIG_RBD off, and module/kvdev/Makefile gates its rados backend on exactly
-# that while keeping `mem` unconditional -- so the KV command set still works,
-# backed by memory, and no Ceph enters the image. See README.md.
+# CONFIG_RBD off and no Ceph enters the image. That used to cost something --
+# the fork's kvdev layer had a rados KV backend -- and now costs nothing:
+# upstream's KV bdev is module/bdev/kvmalloc, which is memory backed, built
+# unconditionally and has no Ceph path at all. See README.md.
+#
+# libibverbs-dev/librdmacm-dev are what --with-rdma needs to find verbs. The
+# image is single stage, so they also leave the libibverbs/librdmacm runtime
+# libraries in place for nvmf_tgt to link against; no separate runtime install.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     apt-get update && \
@@ -36,9 +48,11 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     libcmocka-dev \
     libcunit1-dev \
     libfuse3-dev \
+    libibverbs-dev \
     libjson-c-dev \
     libncurses-dev \
     libnuma-dev \
+    librdmacm-dev \
     libssl-dev \
     meson \
     python3 \
@@ -46,15 +60,16 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     python3-jinja2 \
     python3-pyelftools \
     python3-tabulate \
+    python3-yaml \
     uuid-dev
 
-# The fork carrying the target-side Key Value command set: the kvdev layer,
-# module/kvdev/{mem,rados} and nvmf_subsystem_add_kv_ns. Upstream SPDK v26.05
-# added KV to the *initiator* only (include/spdk/nvme_kv.h), so there is no
-# upstream ref that can serve a KV namespace to a guest. Move this back to
-# spdk/spdk once that work lands; see images.yml.
-ARG SPDK_REPO=https://github.com/mmgaggle/spdk.git
-ARG SPDK_BRANCH=rados-nkv
+# Upstream SPDK. This image built mmgaggle/spdk@rados-nkv until the NVIDIA
+# target-side KV series landed on spdk/spdk master: module/bdev/kvmalloc serves
+# the command set from an in-memory RB tree, lib/nvmf/subsystem.c takes CSI_KV
+# off the bdev so a plain nvmf_subsystem_add_ns makes a KV namespace, and
+# lib/nvmf/ctrlr.c routes every KV opcode through passthru. See images.yml.
+ARG SPDK_REPO=https://github.com/spdk/spdk.git
+ARG SPDK_BRANCH=master
 ARG SPDK_COMMIT
 
 # The pin(s) above carry no default on purpose -- images.yml is the only place
@@ -108,6 +123,12 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # privileged container, and nothing here drives an NVMe controller from the
 # host side. --with-vfio-user is the whole point of the image.
 #
+# --with-rdma builds the RDMA transport in, so nvmf_tgt can serve an RDMA
+# initiator rather than TCP and vfio-user only. It is enabled here, not
+# exercised: the entrypoint creates a VFIOUSER transport and nothing in this
+# repo's CI stands up a verbs device, so a caller wanting RDMA brings their own
+# SPDK_JSON_CONFIG with an RDMA transport in it.
+#
 # --max-lcores raises DPDK's compile-time RTE_MAX_LCORE from its default of
 # 128. That default is a ceiling on the lcore *id* DPDK will accept, and SPDK
 # derives lcore ids from the CPU ids in its -m cpumask, so on a machine with
@@ -140,23 +161,14 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # PATH rather than CC="ccache gcc": SPDK's makefiles re-exec the compiler by
 # name, so a recorded "ccache gcc" is not preserved the way QEMU's configure
 # preserves it.
-# Applied only under the override, because it exists to reconcile SPDK with a
-# libvfio-user newer than the one its submodule pins. vfu_setup_device_dma()
-# grew a max_regions parameter between SPDK's submodule and the fork, so the
-# two call sites SPDK has -- lib/nvmf/vfio_user.c (the NVMe-oF target this
-# image is for) and lib/vfu_tgt/tgt_endpoint.c (the virtio target) -- no longer
-# compile. The patch passes LIBVFIO_USER_MAX_DMA_REGIONS, which is the default
-# the header documents for exactly this.
-#
-# Those are the only two sites affected. vfu_sgl_read and vfu_sgl_write also
-# gained an argument over the same range, but SPDK calls neither -- it uses
-# vfu_addr_to_sgl/vfu_sgl_get/vfu_sgl_put, which are unchanged.
-#
-# `git apply` and not sed: it fails loudly when a future spdk_commit moves
-# those lines, which is the signal to re-check the whole API surface rather
-# than silently build something that no longer matches.
-COPY ubuntu-spdk-libvfio-user/vfu-max-dma-regions.patch \
-     /build/vfu-max-dma-regions.patch
+# There used to be a vfu-max-dma-regions.patch here, applied only under the
+# libvfio-user override. It reconciled SPDK with a libvfio-user whose
+# vfu_setup_device_dma() had grown a max_regions parameter, at SPDK's two call
+# sites -- lib/nvmf/vfio_user.c and lib/vfu_tgt/tgt_endpoint.c. Upstream passes
+# that argument itself now (NVMF_VFIO_USER_MAX_DMA_REGIONS and
+# VFU_TGT_MAX_DMA_REGIONS, both 64), so the patch would no longer apply and
+# there is nothing left for it to fix: raising the limit is now an edit to
+# those two defines upstream, not a local patch.
 
 # Present the served controller as an AMD device rather than a Nutanix one.
 # Unconditional, unlike the patch above: it is a property of the image, not of
@@ -179,52 +191,73 @@ COPY ubuntu-spdk-libvfio-user/vfu-max-dma-regions.patch \
 # the only form of this check that keeps working as the fork moves.
 COPY ubuntu-spdk-libvfio-user/pci-vendor-amd.patch /build/pci-vendor-amd.patch
 
+# Teach the vfio-user transport how long a KV command's data transfer is.
+# Upstream's KV support is complete for TCP and RDMA, which take the length
+# from the capsule's SGL, and incomplete for vfio-user, which derives it from
+# the command in get_nvmf_io_req_length() and knows only block I/O there. A KV
+# command therefore mapped one byte of host memory, and KV Store returned
+# SUCCESS having stored one byte of the value. See the patch header; this is
+# the fix the fork carried, and it belongs upstream.
+#
+# Unconditional, like the vendor patch above: without it this image's whole
+# reason for existing -- a KV namespace a guest can actually use over
+# vfio-user -- does not work.
+COPY ubuntu-spdk-libvfio-user/vfio-user-kv-length.patch \
+     /build/vfio-user-kv-length.patch
+
 # hadolint ignore=DL3003
 RUN --mount=type=cache,target=/root/.cache/ccache,sharing=locked \
     cd "${SPDK_DIR}" && \
     git apply /build/pci-vendor-amd.patch && \
     ! grep -q SPDK_PCI_VID_NUTANIX lib/nvmf/vfio_user.c && \
     test "$(grep -c SPDK_PCI_VID_AMD lib/nvmf/vfio_user.c)" = 3 && \
-    printf '"pci-vendor-amd.patch"' > /build/local-patches.txt && \
-    if [ -n "${LIBVFIO_USER_COMMIT}" ]; then \
-        git apply /build/vfu-max-dma-regions.patch && \
-        printf ', "vfu-max-dma-regions.patch"' >> /build/local-patches.txt; \
-    fi && \
+    git apply /build/vfio-user-kv-length.patch && \
+    printf '"pci-vendor-amd.patch", "vfio-user-kv-length.patch"' \
+        > /build/local-patches.txt && \
     PATH=/usr/lib/ccache:${PATH} ./configure \
         --with-vfio-user \
+        --with-rdma \
         --without-nvme-cuse \
         --max-lcores=512 \
         --target-arch=corei7 && \
     PATH=/usr/lib/ccache:${PATH} make -j"$(nproc)" && \
     test -x "${SPDK_DIR}/build/bin/nvmf_tgt"
 
-# The fork ships a KV initiator -- test/nvmf/kv/kv_host, which attaches over
-# vfio-user and drives a Store/Retrieve/Exist/Delete/List round trip -- but
-# `make` above does not build test/, so the source sat in the image unusable.
-# Building it is what lets a KV fault be split into "below the socket" and
-# "above the socket" without standing up a guest; see kv-smoke.sh.
+# The KV initiator: attach over vfio-user and drive a Store/Retrieve/Exist/
+# Delete/List round trip. Building it is what lets a KV fault be split into
+# "below the socket" and "above the socket" without standing up a guest; see
+# kv-smoke.sh.
 #
-# The patch teaches it --no-huge, which it has no argument for and which a
-# container normally needs. `make -C` and not a full test build: this directory
-# is the only part of test/ that has a use here, and the rest drags in tooling
-# the image deliberately lacks.
-COPY ubuntu-spdk-libvfio-user/kv-host-no-huge.patch /build/kv-host-no-huge.patch
+# Vendored into this repo rather than taken from the SPDK tree, because
+# upstream has no KV host: its one KV test (test/nvmf/target/kv.sh) drives the
+# *kernel* nvme driver over TCP and only reads identify pages, so it issues no
+# KV Store and could not run over vfio-user at all. kv-host.c is the fork's
+# test/nvmf/kv/kv_host.c trimmed to the upstream command set -- see its header
+# for what was dropped and why. kv-host-no-huge.patch is gone with it: the EAL
+# overrides it carried are in the vendored source.
+#
+# Installed under examples/ and named kv_host.c because mk/nvme.libtest.mk
+# takes its C_SRCS from $(APP) and mk/spdk.app.mk puts anything under examples/
+# into build/examples/. Using SPDK's own app makefiles rather than a
+# hand-written pkg-config line keeps the link flags correct across configure
+# options this image may grow.
+COPY ubuntu-spdk-libvfio-user/kv-host.c /build/kv-host.c
+COPY ubuntu-spdk-libvfio-user/kv-host.mk /build/kv-host.mk
 # hadolint ignore=DL3003
 RUN --mount=type=cache,target=/root/.cache/ccache,sharing=locked \
     cd "${SPDK_DIR}" && \
-    git apply /build/kv-host-no-huge.patch && \
-    { [ -s /build/local-patches.txt ] && \
-        printf ', ' >> /build/local-patches.txt || true; } && \
-    printf '"kv-host-no-huge.patch"' >> /build/local-patches.txt && \
-    PATH=/usr/lib/ccache:${PATH} make -C test/nvmf/kv && \
-    test -x "${SPDK_DIR}/test/nvmf/kv/kv_host"
+    mkdir -p examples/nvme/kv_host && \
+    cp /build/kv-host.c examples/nvme/kv_host/kv_host.c && \
+    cp /build/kv-host.mk examples/nvme/kv_host/Makefile && \
+    PATH=/usr/lib/ccache:${PATH} make -C examples/nvme/kv_host && \
+    test -x "${SPDK_DIR}/build/examples/kv_host"
 
 # No `make install`: SPDK installs its libraries and headers but not nvmf_tgt,
 # and the RPC scripts expect to sit inside the tree. Symlink what callers need
 # onto PATH and leave the tree where it is.
 RUN ln -sf "${SPDK_DIR}/build/bin/nvmf_tgt" /usr/local/bin/nvmf_tgt && \
     ln -sf "${SPDK_DIR}/scripts/rpc.py" /usr/local/bin/rpc.py && \
-    ln -sf "${SPDK_DIR}/test/nvmf/kv/kv_host" /usr/local/bin/kv-host && \
+    ln -sf "${SPDK_DIR}/build/examples/kv_host" /usr/local/bin/kv-host && \
     cp /build/spdk-commit.txt /usr/local/share/spdk-commit.txt && \
     cp /build/libvfio-user-commit.txt \
         /usr/local/share/libvfio-user-commit.txt && \
@@ -235,13 +268,17 @@ RUN ln -sf "${SPDK_DIR}/build/bin/nvmf_tgt" /usr/local/bin/nvmf_tgt && \
   "libvfio_user_commit": "%s",\n\
   "libvfio_user_source": "%s",\n\
   "local_patches": [%s],\n\
-  "configure_flags": ["--with-vfio-user", "--without-nvme-cuse",\n\
-                      "--max-lcores=512", "--target-arch=corei7"],\n\
+  "configure_flags": ["--with-vfio-user", "--with-rdma",\n\
+                      "--without-nvme-cuse", "--max-lcores=512",\n\
+                      "--target-arch=corei7"],\n\
   "pci_vendor_id": "0x1022",\n\
   "pci_device_id": "0x0001",\n\
   "pci_vendor": "amd",\n\
   "rbd_enabled": false,\n\
+  "rdma_enabled": true,\n\
+  "kv_bdev": "kvmalloc",\n\
   "kv_backends": ["mem"],\n\
+  "kv_host": "vendored",\n\
   "kv_smoke": "kv-smoke"\n\
 }\n' \
         "${SPDK_REPO}" \
@@ -277,8 +314,10 @@ ENV PATH=/usr/local/bin:${PATH} \
 # linked: a transport, a subsystem, one memory-backed LBA namespace, one
 # file-backed LBA namespace and one KV namespace, then assert the vfio-user
 # socket exists. This is the same "fail at build time, not deploy time" stance
-# the rocjitsu image takes, and it is the step that catches a fork whose RPC
-# names have moved under us.
+# the rocjitsu image takes, and it is the step that catches an upstream whose
+# RPC names have moved under us -- which is no longer hypothetical: leaving the
+# fork renamed kvdev_mem_create to bdev_kvmalloc_create and folded
+# nvmf_subsystem_add_kv_ns into plain nvmf_subsystem_add_ns.
 #
 # --kv-check and not --probe: the configuration checks above are all
 # target-side, so they would pass on a build whose KV namespace no host can

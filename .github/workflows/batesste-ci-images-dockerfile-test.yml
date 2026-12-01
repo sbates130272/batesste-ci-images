@@ -591,13 +591,22 @@ jobs:
               test -S /tmp/vfio-sockets/nvme/cntrl
               test -f /tmp/ns.img
               rpc.py nvmf_get_subsystems > /tmp/subsystems.json
-              python3 -c "import json;subs=[s for s in json.load(open(\"/tmp/subsystems.json\")) if s[\"nqn\"]==\"nqn.2019-07.io.spdk:cnode1\"];got={n[\"nsid\"]:(\"kv\" if \"kvdev_name\" in n else \"lba\") for n in subs[0][\"namespaces\"]};print(\"nsid map\",got);assert got=={1:\"lba\",2:\"lba\",3:\"kv\"},got"
+              rpc.py bdev_get_bdevs > /tmp/bdevs.json
+              # The kind comes from the backing bdev product name: upstream
+              # nvmf_get_subsystems reports no command set per namespace, and
+              # the fork's kvdev_name key is gone with the fork.
+              python3 -c "import json;prod={b[\"name\"]:b.get(\"product_name\",\"\") for b in json.load(open(\"/tmp/bdevs.json\"))};subs=[s for s in json.load(open(\"/tmp/subsystems.json\")) if s[\"nqn\"]==\"nqn.2019-07.io.spdk:cnode1\"];got={n[\"nsid\"]:(\"kv\" if prod.get(n.get(\"bdev_name\"),\"\")==\"KVMalloc disk\" else \"lba\") for n in subs[0][\"namespaces\"]};print(\"nsid map\",got);assert got=={1:\"lba\",2:\"lba\",3:\"kv\"},got"
               # Everything above this line is target-side: it would pass on a
               # build whose KV namespace no host can reach. kv-smoke attaches
               # over the socket and round-trips a key, which is the only check
               # here that covers the KV command set end to end.
               kv-smoke
-              rpc.py kvdev_mem_get_entry KvMem0 kvkey01
+              # The fork had a kvdev_mem_get_entry RPC to read a key back
+              # target-side; upstream's kvmalloc has none. Its I/O stats are
+              # the equivalent evidence that the keys kv-smoke stored were
+              # served by this bdev rather than swallowed somewhere above it.
+              rpc.py bdev_get_iostat --names KvMem0 > /tmp/kv-iostat.json
+              python3 -c "import json;d=json.load(open(\"/tmp/kv-iostat.json\"));b=[x for x in d[\"bdevs\"] if x[\"name\"]==\"KvMem0\"][0];print(\"KvMem0 iostat\",b[\"num_write_ops\"],b[\"bytes_written\"],b[\"num_read_ops\"]);assert b[\"num_write_ops\"]>0 and b[\"num_read_ops\"]>0,b"
               echo "SPDK vfio-user target is serving (PID ${SERVER_PID})"
               kill ${SERVER_PID}
               wait ${SERVER_PID} || true

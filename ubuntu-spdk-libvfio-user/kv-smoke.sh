@@ -7,7 +7,7 @@
 # no QEMU in the way.
 #
 # This is the answer to "the guest says KV I/O fails" -- it splits the question
-# in two. If this passes, the target, the kvdev and the KV command set are all
+# in two. If this passes, the target, the KV bdev and the KV command set are all
 # fine and the fault is above the socket: the wrong NSID (KV Store is opcode
 # 0x01, the same number as block Write, so a KV command sent to an LBA
 # namespace is executed as a block write rather than rejected -- see README.md),
@@ -17,9 +17,9 @@
 # Usage:
 #   kv-smoke [socket-dir]     defaults to ${VFIO_USER_SOCKET_DIR}
 #
-# The work is done by the fork's own test/nvmf/kv/kv_host, installed as
-# kv-host: using the fork's initiator rather than one written here means the
-# check moves with the fork's own idea of the command set.
+# The work is done by kv-host, the initiator this image vendors and builds --
+# upstream SPDK ships no KV host, and its only KV test drives the kernel nvme
+# driver over TCP. See kv-host.c.
 #
 
 set -euo pipefail
@@ -36,8 +36,8 @@ die() { echo "[kv-smoke] ERROR: $*" >&2; exit 1; }
 
 # Same fallback the entrypoint makes for the target: a container gets no
 # hugepages unless it is privileged or /dev/hugepages is mounted with pages
-# reserved, and kv_host takes no EAL arguments of its own (see
-# kv-host-no-huge.patch).
+# reserved, and kv-host takes no EAL arguments of its own -- it reads these
+# variables instead (see apply_env_opts() in kv-host.c).
 nr=0
 [ -r /proc/sys/vm/nr_hugepages ] && nr=$(cat /proc/sys/vm/nr_hugepages)
 if [ -d /dev/hugepages ] && [ -w /dev/hugepages ] && [ "${nr}" -gt 0 ]; then
@@ -69,9 +69,9 @@ fi
 log "attaching to ${SOCKET_DIR}/cntrl (no guest may be attached to it)"
 log "this writes test keys into the first KV namespace it finds"
 
-# `reject` and not `allow`: the image sets no KV Exec allowlist, so default-deny
-# is the behaviour to assert. `allow` would need the allowlist RPCs called first
-# and would fail here for a reason that has nothing to do with the data path.
-"${KV_HOST}" "${SOCKET_DIR}" reject
+# No second argument any more: it used to select a KV Exec allowlist phase, and
+# KV Exec was a vendor opcode of the fork's kvdev layer that upstream does not
+# have.
+"${KV_HOST}" "${SOCKET_DIR}"
 
 log "PASS: KV round trip completed over ${SOCKET_DIR}/cntrl"

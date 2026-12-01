@@ -1,0 +1,89 @@
+Teach the vfio-user transport how long a Key Value command's data transfer is.
+
+Upstream's KV target support arrived complete for TCP and RDMA and incomplete
+for vfio-user, and this is the gap. Those two transports take a command's
+transfer length from the SGL descriptor in the capsule, so they need to know
+nothing about KV. vfio-user has no capsule: lib/nvmf/vfio_user.c derives the
+length from the command itself, in get_nvmf_io_req_length(), and that function
+knows only Dataset Management, Copy and block I/O. A KV command falls through
+to the block arm:
+
+    nlb = (cmd->cdw12 & 0x0000ffffu) + 1;
+    return nlb * spdk_bdev_desc_get_block_size(ns->desc);
+
+CDW12 is not an NLB field in a KV command and a kvmalloc bdev reports a block
+size of 1, so every KV command mapped exactly one byte of host memory. The
+failure is quiet rather than loud, which is what makes it worth a patch header
+this long: KV Store returns SUCCESS having stored one byte of the value, and
+the mismatch only surfaces later as a short Retrieve.
+
+    KV Store OK (key='kvkey01', 44 value bytes)
+    KV Retrieve length MISMATCH: cdw0=1, expected 44
+
+Upstream's own KV test, test/nvmf/target/kv.sh, is NVMe-oF/TCP and reads
+identify pages with nvme-cli; it issues no KV Store and never runs over
+vfio-user, so nothing upstream exercises this path. The image's --kv-check is
+what caught it.
+
+The fix is the one the fork carried (mmgaggle/spdk@rados-nkv), minus its KV
+Exec opcode, which upstream does not have: read the length from CDW10, where
+the Key Value command set puts it -- the value size for Store, the host buffer
+size for Retrieve and List -- and bound it by the transport's max_io_size the
+way the SGL parsers bound block I/O, so a host cannot force a large mapping
+with a big vsize.
+
+Delete and Exist are deliberately absent from the switch rather than returning
+0: spdk_nvme_opc_get_data_transfer() reports DATA_NONE for both, and
+map_io_cmd_req() returns before it calls this, so a case for them would be
+unreachable. Anything else aimed at a KV namespace is rejected rather than
+sized by block geometry, because KV opcodes overlap the NVM set numerically
+(Store is 01h, the same as Write) and a wrong guess here transfers the wrong
+number of bytes rather than failing.
+
+This belongs upstream. Send it to SPDK and retire the patch when it lands; as
+with the other patch this image carries, `git apply` fails loudly if a future
+spdk_commit moves these lines, which is the signal to come back here.
+
+--- a/lib/nvmf/vfio_user.c
++++ b/lib/nvmf/vfio_user.c
+@@ -4761,6 +4761,40 @@
+ 	if (ns == NULL || ns->bdev == NULL) {
+ 		SPDK_ERRLOG("unsuccessful query for nsid %u\n", cmd->nsid);
+ 		return -EINVAL;
++	}
++
++	/*
++	 * Key-Value commands carry their transfer length -- the value size for
++	 * Store, the host buffer size for Retrieve and List -- in CDW10, and
++	 * have no block geometry for the fall-through below to compute one
++	 * from. Delete and Exist carry no host data and never reach here:
++	 * spdk_nvme_opc_get_data_transfer() reports DATA_NONE for them, and
++	 * map_io_cmd_req() returns before calling this.
++	 *
++	 * Bound the host-supplied length by the transport's max_io_size, as the
++	 * SGL parsers do for block I/O, so an initiator cannot force a multi-GB
++	 * mapping with a large vsize. max_io_size < INT_MAX, so the signed
++	 * return value cannot wrap negative either.
++	 */
++	if (ns->csi == SPDK_NVME_CSI_KV) {
++		uint32_t max_io = req->qpair->transport->opts.max_io_size;
++		uint32_t kv_len;
++
++		switch (cmd->opc) {
++		case SPDK_NVME_OPC_KV_STORE:
++		case SPDK_NVME_OPC_KV_RETRIEVE:
++		case SPDK_NVME_OPC_KV_LIST:
++			kv_len = cmd->cdw10_bits.kv.vsize;
++			if (kv_len > max_io) {
++				SPDK_ERRLOG("KV transfer length %u exceeds max_io_size %u\n",
++					    kv_len, max_io);
++				return -EINVAL;
++			}
++			return kv_len;
++		default:
++			SPDK_ERRLOG("unsupported opc %u on KV nsid %u\n", cmd->opc, nsid);
++			return -EINVAL;
++		}
+ 	}
+ 
+ 	if (cmd->opc == SPDK_NVME_OPC_DATASET_MANAGEMENT) {
