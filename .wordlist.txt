@@ -345,3 +345,7 @@ rados
 CDW
 NLB
 SGL
+Kocoloski
+ghcr
+io
+ringee

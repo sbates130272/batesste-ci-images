@@ -957,6 +957,74 @@ images:
         # collides with the default on the same spdk_commit.
         variant: "spdk.{spdk_commit|short}-vfu.{libvfio_user_override_commit|short}"
 
+  # The doorbell test pair: a ringee that waits to be rung and a ringer that
+  # rings it, behind one binary chosen with --role. Not a device server like
+  # the three above -- it serves no namespace, NIC or GPU, and exists to
+  # exercise the host-doorbell paths themselves so a stack can tell a broken
+  # doorbell from a broken device.
+  #
+  # Brian Kocoloski's, from ROCm/rocm-xio, and already published by that repo
+  # to ghcr.io/rocm/rocm-xio-vfu-doorbell by its own workflow. This is the
+  # Docker Hub build of the same source, and differs in what a pin means:
+  # ghcr tracks the branch head and names its base image by a literal tag in
+  # its Dockerfile, while this pins a commit here, carries the libvfio-user
+  # pin in its tag, and is fingerprinted against this repo's source like
+  # everything else here. The xio stack should pin this one; ghcr is upstream's
+  # own build.
+  #
+  # No artifact: it is not part of the compose smoke test, so there is nothing
+  # for the test job to load and the CI round-trip is not worth paying.
+  ubuntu-vfu-doorbell:
+    job: matrix
+    description: >-
+      rocm-xio's vfu-doorbell ringee and ringer, built against the
+      host-doorbell libvfio-user fork so the ringer's MMIO write path works.
+    base: ubuntu-libvfio-user
+    # The fork, and not by preference: the ringer's default write path calls
+    # vfu_mmio_write(), which upstream libvfio-user does not have. The
+    # CMakeLists compiles that path out rather than failing when the symbol is
+    # missing, leaving only `--ringer vfu-doorbell,sgl` -- so this image built
+    # on the default base would be a quietly worse image, not a broken one.
+    # The Dockerfile asserts on CMake's message to stop exactly that.
+    #
+    # This makes vfu-doorbell the second consumer of the fork's
+    # vfu_mmio_write(), after rocjitsu's device_write() Path 4. Worth knowing
+    # before anyone retires that commit.
+    base_variant: sbates-fork
+    vars:
+      rocm_xio_repo:
+        value: https://github.com/ROCm/rocm-xio.git
+        env: ROCM_XIO_REPO
+      # A feature branch, so expect this to move while the series is in
+      # flight. version-scrub.sh does not track it: the branch is Brian's and
+      # bumping it is a decision about which doorbell work the xio stack is
+      # pinned to, not a routine version bump.
+      rocm_xio_branch:
+        value: feat/vfu-doorbell
+        env: ROCM_XIO_BRANCH
+      rocm_xio_commit:
+        value: af494a9e745d7e970b46e03ce696a70131a5ba28
+        env: ROCM_XIO_COMMIT
+      # Must equal ubuntu-libvfio-user@sbates-fork; see the note there. Named
+      # here rather than inherited because the tag and the labels below cite
+      # it, and the inherited default is the *upstream* pin, which would put a
+      # libvfio-user this image was not built against into its own tag.
+      libvfio_user_repo: https://github.com/sbates130272/libvfio-user.git
+      libvfio_user_commit: 3719c3a852820502a7adc9c0c363fd64d48addf0
+    build_args:
+      ROCM_XIO_REPO: "{rocm_xio_repo}"
+      ROCM_XIO_BRANCH: "{rocm_xio_branch}"
+      ROCM_XIO_COMMIT: "{rocm_xio_commit}"
+    # Both pins, for the reason rocm-ernic's tag carries both: this links
+    # against libvfio-user, so two builds differing only in it would otherwise
+    # collide on one tag.
+    variant: "xio.{rocm_xio_commit|short}-vfu.{libvfio_user_commit|short}"
+    labels:
+      "{ns}.rocm-xio.repo": "{rocm_xio_repo}"
+      "{ns}.rocm-xio.branch": "{rocm_xio_branch}"
+      "{ns}.rocm-xio.commit": "{rocm_xio_commit}"
+      "{ns}.libvfio-user.commit": "{libvfio_user_commit}"
+
   # The builder/runner toolchain, and only that: QEMU, the qemu-tool CLI,
   # ansible-core, libvfio-user. It carries no guest: /output ships empty for one
   # to be mounted over. qemu-minimal's lanes run in this image to bake and

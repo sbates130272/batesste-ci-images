@@ -341,20 +341,30 @@ if check_nonempty "$FIO_LATEST" "fio release commit" \
     fi
 fi
 
-# The five -sbates-fork variants carry the host-doorbell-fd libvfio-user, and
-# they exist to be built against the *same* one as the QEMU that talks to them:
+# The five -sbates-fork variants and ubuntu-vfu-doorbell carry the
+# host-doorbell-fd libvfio-user, and they exist to be built against the *same*
+# one as the QEMU that talks to them:
 # a server on one side of VFIO_USER_HOST_DOORBELL_FD and a client on the other
 # have to agree on the opcode. The pin is repeated in each variant because a
 # variant may only override `vars:`, which are taken literally -- there is no
 # var indirection to share, so nothing but this check stops them drifting.
 #
-# Warned about rather than rewritten: these live inside variants: blocks,
-# which replace_in_yaml skips on purpose.
+# Warned about rather than rewritten: all but one live inside variants:
+# blocks, which replace_in_yaml skips on purpose.
+#
+# ubuntu-vfu-doorbell is the exception: a plain image rather than a variant,
+# because it has no upstream-based form to be a variant *of* -- the ringer's
+# vfu_mmio_write() path exists only in the fork. Its pin therefore sits in an
+# ordinary vars: block. That is not an automatic-rewrite hazard (the bumps
+# above replace the *current* literal, which is an upstream SHA and never this
+# one), but it is the one member of the set with no variants: block marking it
+# as deliberately off-upstream, so it is the easiest to move by hand alone.
 FORK_VFU=$(current_pin ubuntu-libvfio-user@sbates-fork libvfio_user_commit)
 for peer in ubuntu-rocm-ernic@sbates-fork:libvfio_user_commit \
             ubuntu-qemu-libvfio-user@sbates-fork:libvfio_user_commit \
             ubuntu-spdk-libvfio-user@sbates-fork:libvfio_user_override_commit \
-            ubuntu-rocm-rocjitsu@sbates-fork:libvfio_user_override_commit; do
+            ubuntu-rocm-rocjitsu@sbates-fork:libvfio_user_override_commit \
+            ubuntu-vfu-doorbell:libvfio_user_commit; do
     peer_target=${peer%%:*}
     peer_var=${peer##*:}
     peer_pin=$(current_pin "$peer_target" "$peer_var")
