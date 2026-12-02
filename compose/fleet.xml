@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The vfio-user smoke stack: one guest, one emulated GPU and one emulated RDMA
+  NIC, each served by a container built from this repository.
+
+  This replaced compose/docker-compose.yml, a hand-written stack that CI
+  stopped exercising when the Dockerfile Test workflow moved to
+  sbates130272/qemu-tool-action. One artifact is the point: that workflow
+  passes this file to the action's `xml` input, and the hand-run recipe in the
+  top-level README passes it to qemu-tool, so the stack a person boots is the
+  stack CI proves.
+
+  Deliberately absent: <backing-ref>, the guest image. It is pinned in
+  images.yml as guest_qcow2 and supplied at run time, by the workflow from
+  that pin and by the README recipe from `ci-images-tool.py config`. The
+  action layers its `fleet` lines over this file, so the value there wins.
+  Naming it here as well would be a second place to forget.
+
+  The three *-ref elements name :latest rather than a published tag, which is
+  what lets CI point them at images it has just built and loaded. A hand run
+  with no such images pulls :latest from Docker Hub, which is the published
+  build and the right default.
+
+  Validate after editing, against the schema of the qemu-tool this repo pins
+  (qemu_minimal_commit in images.yml):
+
+    xmllint -noout -schema qemu/schema/fleet.xsd compose/fleet.xml
+-->
+<fleet xmlns="http://qemu-tool/fleet/1.0">
+  <vm-count>1</vm-count>
+
+  <qemu-ref>batesste-ci-images-ubuntu-qemu-libvfio-user:latest</qemu-ref>
+  <ernic-ref>batesste-ci-images-ubuntu-rocm-ernic:latest</ernic-ref>
+  <rocjitsu-ref>batesste-ci-images-ubuntu-rocm-rocjitsu:latest</rocjitsu-ref>
+
+  <!--
+    One of each, and none of the other two. The counts are stated rather than
+    left to the defaults because the action's shipped `default` flavour sets
+    two of them differently: it gives every guest an NVMe namespace and an
+    SDXI device, whose containers come from <spdk-image> and <sdxi-image>.
+    Those are published refs this stack neither builds nor loads, so they
+    would add two pulls and two services that prove nothing about it.
+  -->
+  <ernic-per-vm>1</ernic-per-vm>
+  <rocjitsu-per-vm>1</rocjitsu-per-vm>
+  <vm-nvme>0</vm-nvme>
+  <sdxi-per-vm>0</sdxi-per-vm>
+</fleet>
