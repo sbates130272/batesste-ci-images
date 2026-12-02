@@ -182,6 +182,7 @@ jobs:
     outputs:
       base: ${{ steps.refs.outputs.base }}
       vfu: ${{ steps.refs.outputs.vfu }}
+      vfu_fork: ${{ steps.refs.outputs.vfu_fork }}
     steps:
       - uses: actions/checkout@v7
 
@@ -218,6 +219,8 @@ jobs:
           echo "base=${PREFIX}ubuntu-base-${GITHUB_SHA}" \
             >> "$GITHUB_OUTPUT"
           echo "vfu=${PREFIX}ubuntu-libvfio-user-${GITHUB_SHA}" \
+            >> "$GITHUB_OUTPUT"
+          echo "vfu_fork=${PREFIX}ubuntu-libvfio-user-sbates-fork-${GITHUB_SHA}" \
             >> "$GITHUB_OUTPUT"
 
       # cache-from is unconditional: the buildcache package is public, so a
@@ -292,6 +295,58 @@ jobs:
           docker run --rm "${{ steps.refs.outputs.vfu }}" \
             cat /usr/local/share/libvfio-user-commit.txt
 
+      # The third shared base. ubuntu-libvfio-user@sbates-fork is a `bases`
+      # target like the two above, but nothing built it until now: the matrix
+      # resolved every dependant of it through BASE_IMAGE_FOR_UBUNTU_LIBVFIO_USER,
+      # which cannot tell a variant from its default, so ubuntu-rocm-ernic and
+      # ubuntu-qemu-libvfio-user's -sbates-fork variants were built against
+      # upstream libvfio-user and published claiming vfu.3719c3a. Neither calls
+      # a symbol only the fork has, so nothing failed; ubuntu-vfu-doorbell
+      # asserts vfu_mmio_write() is present and did.
+      - name: Compute fork base build args
+        id: forkargs
+        run: |
+          {
+            echo 'args<<ARGS_EOF'
+            ./ci-images-tool.py build-args ubuntu-libvfio-user@sbates-fork
+            echo "BASE_IMAGE=${{ steps.refs.outputs.base }}"
+            echo ARGS_EOF
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build and push ubuntu-libvfio-user@sbates-fork
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ubuntu-libvfio-user/Dockerfile
+          push: true
+          tags: ${{ steps.refs.outputs.vfu_fork }}
+          build-args: |
+            ${{ steps.forkargs.outputs.args }}
+          cache-from: >-
+            type=registry,ref=${{ env.CACHE_REGISTRY }}:ubuntu-libvfio-user-sbates-fork
+          cache-to: >-
+            ${{ env.GHCR_WRITE == 'true'
+              && format('type=registry,mode=max,image-manifest=true,oci-mediatypes=true,ref={0}:ubuntu-libvfio-user-sbates-fork', env.CACHE_REGISTRY)
+              || '' }}
+
+      # Asserted rather than printed, unlike the default above. The whole bug
+      # this base exists to fix was a ref that looked right and carried the
+      # wrong library, and a printed SHA nobody reads would not have caught it.
+      - name: Verify the fork base carries the pinned libvfio-user
+        run: |
+          set -euo pipefail
+          want="$(./ci-images-tool.py config ubuntu-libvfio-user@sbates-fork \
+            --get libvfio_user_commit --env-file /dev/null)"
+          got="$(docker run --rm "${{ steps.refs.outputs.vfu_fork }}" \
+            cat /usr/local/share/libvfio-user-commit.txt)"
+          echo "want=${want}"
+          echo "got=${got}"
+          if [ "${want}" != "${got}" ]; then
+            echo "::error::the fork base carries libvfio-user ${got}, but" \
+                 "images.yml pins ${want}"
+            exit 1
+          fi
+
   build:
     name: Build ${{ matrix.target.key }}
     runs-on: ubuntu-26.04
@@ -321,6 +376,10 @@ jobs:
       # resolution at the images build-bases just published.
       BASE_IMAGE_FOR_UBUNTU_BASE: ${{ needs.build-bases.outputs.base }}
       BASE_IMAGE_FOR_UBUNTU_LIBVFIO_USER: ${{ needs.build-bases.outputs.vfu }}
+      # Keyed by the base's *scope*, which is what lets a dependant of the
+      # fork base resolve to the fork rather than to the default; see
+      # base_image_for() in ci-images-tool.py.
+      BASE_IMAGE_FOR_UBUNTU_LIBVFIO_USER_SBATES_FORK: ${{ needs.build-bases.outputs.vfu_fork }}
     steps:
       - uses: actions/checkout@v7
 
@@ -402,8 +461,24 @@ jobs:
           docker buildx build --push -f ubuntu-libvfio-user/Dockerfile -t "${VFU}" \
             "${ARGS[@]}" --build-arg "BASE_IMAGE=${BASE}" \
             --cache-from "type=registry,ref=${CACHE_REGISTRY}:ubuntu-libvfio-user" .
+          # The fork base is a third shared base, not a variant that can be
+          # skipped: ubuntu-vfu-doorbell and the ernic and qemu -sbates-fork
+          # variants layer on it, and handing them the default above is how
+          # they came to be built against upstream libvfio-user while claiming
+          # vfu.3719c3a.
+          VFU_FORK="${LOCAL_REGISTRY}/ci-base:ubuntu-libvfio-user-sbates-fork-${GITHUB_SHA}"
+          FORK_ARGS=()
+          while IFS= read -r a; do
+              [ -n "${a}" ] && FORK_ARGS+=(--build-arg "${a}")
+          done < <(./ci-images-tool.py build-args ubuntu-libvfio-user@sbates-fork)
+          docker buildx build --push -f ubuntu-libvfio-user/Dockerfile \
+            -t "${VFU_FORK}" \
+            "${FORK_ARGS[@]}" --build-arg "BASE_IMAGE=${BASE}" \
+            --cache-from "type=registry,ref=${CACHE_REGISTRY}:ubuntu-libvfio-user-sbates-fork" .
           echo "BASE_IMAGE_FOR_UBUNTU_BASE=${BASE}" >> "$GITHUB_ENV"
           echo "BASE_IMAGE_FOR_UBUNTU_LIBVFIO_USER=${VFU}" >> "$GITHUB_ENV"
+          echo "BASE_IMAGE_FOR_UBUNTU_LIBVFIO_USER_SBATES_FORK=${VFU_FORK}" \
+            >> "$GITHUB_ENV"
 
       # Pins live only in ci-images-tool.py; the workflow asks for them
       # rather than repeating them, so the two cannot drift.
