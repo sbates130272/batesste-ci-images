@@ -79,7 +79,7 @@ defaults:
   # Shared by more than one image, so they cannot be owned by any single one.
   vars:
     libvfio_user_repo: https://gitlab.com/qemu-project/libvfio-user.git
-    libvfio_user_commit: 827699874352e8e31d33e45c5877016f7619e87d
+    libvfio_user_commit: 196eb1787f59c0be810198b7cee20c1484c8fc68
     # The guest the compose smoke test boots behind these containers. This repo
     # builds no guest: qemu-minimal bakes and publishes the one rocm-golden
     # qcow2 as an ORAS artifact, and this names a build of it.
@@ -371,7 +371,7 @@ images:
       # whichever branch ucx_branch names.
       ucx_repo: https://github.com/openucx/ucx.git
       ucx_branch: v1.23.x
-      ucx_commit: 79ecdbdec77290d5d4c3ec95a27e7e2289e5c811
+      ucx_commit: 221bb2a2f70539f9e51bca4a5bff1d88249e2bca
       etcd_repo: https://github.com/etcd-cpp-apiv3/etcd-cpp-apiv3.git
       etcd_commit: 7c6e714f188f9576e25e0350cac4181139eec23e
       # Abseil and gRPC are built from source because Ubuntu's libgrpc++-dev
@@ -524,7 +524,7 @@ images:
       #     plus three patches it now carries in patches/qemu/10.1/ (vfio-user
       #     class-code preservation, XIO3130 downstream LinkCap, opt-in PCIe
       #     root AtomicOp and switch routing). ubuntu-qemu-libvfio-user builds
-      #     v11.1.3 unpatched. Single-GPU gfx1250 compute is unaffected; the
+      #     v11.1.4 unpatched. Single-GPU gfx1250 compute is unaffected; the
       #     peer path is not qualified here until somebody establishes whether
       #     11.1.3 already carries the first two or ports them.
       #   - The peer endpoint does not advertise AtomicOp completion, and the
@@ -856,24 +856,45 @@ images:
     base: ubuntu-base
     artifact: true
     vars:
-      # A fork, and not a temporary embarrassment: upstream SPDK v26.05 added
-      # the Key Value command set to the NVMe *initiator* only
-      # (include/spdk/nvme_kv.h). The target-side kvdev layer, module/kvdev/
-      # and nvmf_subsystem_add_kv_ns exist nowhere upstream, so no spdk/spdk ref
-      # can serve a KV namespace to a guest and there is no upstream variant to
-      # offer. This is the tree ROCm/rocm-xio PR #183 proved the KV path on.
+      # Upstream, as of the NVIDIA target-side KV series. This pinned
+      # mmgaggle/spdk@rados-nkv for as long as the Key Value command set existed
+      # on the NVMe *initiator* only (include/spdk/nvme_kv.h) and no spdk/spdk
+      # ref could serve a KV namespace to a guest. That is no longer true:
       #
-      # version-scrub.sh follows whichever branch spdk_branch names, so expect
-      # the pin to move while the work is out of tree. Retire the fork -- repo,
-      # branch and this comment -- when the kvdev series lands upstream.
+      #   module/bdev/kvmalloc    the KV bdev, memory backed (938c40ac,
+      #                           ben@nvidia.com, 2026-09-17)
+      #   lib/nvmf/subsystem.c    takes CSI_KV off the bdev, so plain
+      #                           nvmf_subsystem_add_ns makes a KV namespace
+      #   lib/nvmf/ctrlr.c        KV IOCS identify, and every KV opcode routed
+      #                           through passthru
+      #
+      # What upstream does not have is the fork's kvdev layer (so the RPC names
+      # moved -- see entrypoint.sh), its rados KV backend, its KV Exec vendor
+      # opcode, or any KV host: test/nvmf/target/kv.sh drives the kernel nvme
+      # driver over TCP and reads identify pages, so it never issues a KV Store
+      # and could not run over vfio-user. This image vendors kv-host.c for that.
+      #
+      # Nothing upstream tests KV over vfio-user: test/nvmf/target/kv.sh is
+      # TCP, so the series landed complete for the transports that take a
+      # transfer length from the capsule's SGL and incomplete for the one that
+      # does not. vfio-user sized every KV command as block I/O and mapped a
+      # single byte; vfio-user-kv-length.patch is what fixes that here, and it
+      # belongs upstream. The image's own --kv-check is the only standing proof
+      # of this combination anywhere -- it is what caught the bug; ROCm/
+      # rocm-xio PR #183 proved the path on the fork.
+      #
+      # master and not v26.09, which also carries the KV series: upstream's
+      # vfu_setup_device_dma() takes a max_regions argument on master only, and
+      # taking it is what retired vfu-max-dma-regions.patch. version-scrub.sh
+      # follows whichever branch spdk_branch names, so this moves with master.
       spdk_repo:
-        value: https://github.com/mmgaggle/spdk.git
+        value: https://github.com/spdk/spdk.git
         env: SPDK_REPO
       spdk_branch:
-        value: rados-nkv
+        value: master
         env: SPDK_BRANCH
       spdk_commit:
-        value: 18d1d8dab4f2020e10349009e69f94d47de100f9
+        value: ba68c8a9623308bcd1184b06943aa1a6bdaaffb8
         env: SPDK_COMMIT
       # Empty means "use the submodule", which is the default and the whole
       # reason this image does not layer on ubuntu-libvfio-user. The
@@ -911,11 +932,16 @@ images:
       #
       # This is a forward move on the submodule's own tree, not a cross-tree
       # swap -- which is what makes it buildable at all. The submodule is plain
-      # nutanix/libvfio-user (.gitmodules), pinned at f922ada, and the fork
-      # branch is 35 commits further along the same master plus the doorbell
-      # series. The header comment above says SPDK builds only against
-      # libvfio-user's spdk branch; that is why this is a variant and not a bump
-      # of the default, and why the variant is allowed to fail on its own.
+      # nutanix/libvfio-user (.gitmodules), pinned at 37491ed9 on upstream
+      # master, and the fork branch is 8 commits further along the same master
+      # (0 behind) plus the doorbell series. The header comment above says SPDK
+      # builds only against libvfio-user's spdk branch; that is why this is a
+      # variant and not a bump of the default, and why the variant is allowed to
+      # fail on its own.
+      #
+      # Re-check that "8 ahead, 0 behind" whenever spdk_commit moves far: the
+      # submodule moves with it, and a fork pin that falls *behind* it would be
+      # a backward jump rather than the forward move this relies on.
       sbates-fork:
         suffix: "-sbates-fork"
         description: >-
@@ -931,6 +957,92 @@ images:
         # collides with the default on the same spdk_commit.
         variant: "spdk.{spdk_commit|short}-vfu.{libvfio_user_override_commit|short}"
 
+  # The doorbell test pair: a ringee that waits to be rung and a ringer that
+  # rings it, behind one binary chosen with --role. Not a device server like
+  # the three above -- it serves no namespace, NIC or GPU, and exists to
+  # exercise the host-doorbell paths themselves so a stack can tell a broken
+  # doorbell from a broken device.
+  #
+  # Brian Kocoloski's, from ROCm/rocm-xio, and already published by that repo
+  # to ghcr.io/rocm/rocm-xio-vfu-doorbell by its own workflow. This is the
+  # Docker Hub build of the same source, and differs in what a pin means:
+  # ghcr tracks the branch head and names its base image by a literal tag in
+  # its Dockerfile, while this pins a commit here, carries the libvfio-user
+  # pin in its tag, and is fingerprinted against this repo's source like
+  # everything else here. The xio stack should pin this one; ghcr is upstream's
+  # own build.
+  #
+  # No artifact: it is not part of the compose smoke test, so there is nothing
+  # for the test job to load and the CI round-trip is not worth paying.
+  ubuntu-vfu-doorbell:
+    job: matrix
+    description: >-
+      rocm-xio's vfu-doorbell ringee and ringer, built against the
+      host-doorbell libvfio-user fork.
+    base: ubuntu-libvfio-user
+    # The fork, and not by preference: the ringer's default write path calls
+    # vfu_mmio_write(), which upstream libvfio-user does not have. The
+    # CMakeLists compiles that path out rather than failing when the symbol is
+    # missing, leaving only `--ringer vfu-doorbell,sgl` -- so this image built
+    # on the default base would be a quietly worse image, not a broken one.
+    # The Dockerfile asserts on CMake's message to stop exactly that.
+    #
+    # This makes vfu-doorbell the second consumer of the fork's
+    # vfu_mmio_write(), after rocjitsu's device_write() Path 4. Worth knowing
+    # before anyone retires that commit.
+    base_variant: sbates-fork
+    vars:
+      rocm_xio_repo:
+        value: https://github.com/ROCm/rocm-xio.git
+        env: ROCM_XIO_REPO
+      # A feature branch, and one that is *rebased* rather than appended to.
+      # That is not a guess: this image was first pinned at af494a9e, and the
+      # branch was force-pushed hours later to a tree with the same commit
+      # messages and new SHAs (20 ahead, 16 behind the old tip). The pin broke
+      # the way an orphaned commit always breaks here --
+      #
+      #   fatal: unable to read tree (af494a9e...)
+      #
+      # -- because `git clone` fetches refs, and a commit no longer reachable
+      # from one is not in the clone. Note the GitHub API will still serve
+      # that SHA as a dangling object, so "the commit still exists" is not
+      # evidence that a build can reach it.
+      #
+      # So when this fails to clone, check whether the branch was rebased
+      # before suspecting anything else, and re-pin to the new tip after
+      # diffing tools/vfu-doorbell and kernel/vfu-dma across the move. On the
+      # af494a9e -> edb4ab6c rebase every blob in both was identical, which is
+      # what made taking it a repin rather than a new review.
+      #
+      # version-scrub.sh does not track this: the branch is Brian's, and which
+      # doorbell work the xio stack is pinned to is a decision rather than a
+      # routine version bump.
+      rocm_xio_branch:
+        value: feat/vfu-doorbell
+        env: ROCM_XIO_BRANCH
+      rocm_xio_commit:
+        value: edb4ab6c240b77b2a8e75d93f32c5d7a6f198c09
+        env: ROCM_XIO_COMMIT
+      # Must equal ubuntu-libvfio-user@sbates-fork; see the note there. Named
+      # here rather than inherited because the tag and the labels below cite
+      # it, and the inherited default is the *upstream* pin, which would put a
+      # libvfio-user this image was not built against into its own tag.
+      libvfio_user_repo: https://github.com/sbates130272/libvfio-user.git
+      libvfio_user_commit: 3719c3a852820502a7adc9c0c363fd64d48addf0
+    build_args:
+      ROCM_XIO_REPO: "{rocm_xio_repo}"
+      ROCM_XIO_BRANCH: "{rocm_xio_branch}"
+      ROCM_XIO_COMMIT: "{rocm_xio_commit}"
+    # Both pins, for the reason rocm-ernic's tag carries both: this links
+    # against libvfio-user, so two builds differing only in it would otherwise
+    # collide on one tag.
+    variant: "xio.{rocm_xio_commit|short}-vfu.{libvfio_user_commit|short}"
+    labels:
+      "{ns}.rocm-xio.repo": "{rocm_xio_repo}"
+      "{ns}.rocm-xio.branch": "{rocm_xio_branch}"
+      "{ns}.rocm-xio.commit": "{rocm_xio_commit}"
+      "{ns}.libvfio-user.commit": "{libvfio_user_commit}"
+
   # The builder/runner toolchain, and only that: QEMU, the qemu-tool CLI,
   # ansible-core, libvfio-user. It carries no guest: /output ships empty for one
   # to be mounted over. qemu-minimal's lanes run in this image to bake and
@@ -944,12 +1056,12 @@ images:
     artifact: true
     vars:
       qemu_repo: https://gitlab.com/qemu-project/qemu.git
-      # A release tag (e.g. v11.1.3) or a commit hash; tags are typically
+      # A release tag (e.g. v11.1.4) or a commit hash; tags are typically
       # stable but not as strictly immutable as a full SHA.
-      qemu_commit: v11.1.3
+      qemu_commit: v11.1.4
       # Where the qemu-tool CLI is installed from.
       qemu_minimal_repo: https://github.com/sbates130272/qemu-minimal.git
-      qemu_minimal_commit: fddac6f2c69e0782228ead604f03d244ec065443
+      qemu_minimal_commit: b77378b1c020fc55c63e3aa8f69cf8d799e4d7d9
       # Provenance only, and empty here: the default target builds a release
       # tag, which belongs to no branch. A fork variant fills it in and the
       # label appears only there.
@@ -1016,6 +1128,40 @@ images:
           # carries; base_variant alone only changes which base it builds FROM.
           libvfio_user_repo: https://github.com/sbates130272/libvfio-user.git
           libvfio_user_commit: 3719c3a852820502a7adc9c0c363fd64d48addf0
+
+      # The x-peer-mmio series: a vfio-user client that announces *another*
+      # device's BARs to the server, so a server can reach a peer device's
+      # MMIO. Requested by Brian Kocoloski for the xio stack.
+      #
+      # A second variant rather than a move of sbates-fork above, and that is
+      # the whole point of this entry. feat/vfio-user-peer-mmio is a different
+      # branch cut before the doorbell work, not a newer tip of the same one:
+      # against sbates-fork it is 4 ahead and 24 behind, and the 24 include
+      # both halves of the doorbell client --
+      #
+      #   5b557c7c  host MMIO doorbell via eventfd (Option B)
+      #   c88c83eb  DMA_WRITE dispatch to MMIO GPAs (Option A)
+      #
+      # -- plus their crash fixes, the pci-mmio-bridge series and the VRAM
+      # queue work. hw/vfio-user/proxy.c and pci.c at this pin contain no
+      # doorbell code at all. Moving sbates-fork here would therefore have
+      # left five server images built against a libvfio-user whose doorbell
+      # protocol the QEMU facing them no longer speaks.
+      #
+      # On the default libvfio-user base, unlike sbates-fork: QEMU's vfio-user
+      # client is its own implementation of the protocol and links no
+      # libvfio-user, so the fork buys this variant nothing. The servers it
+      # talks to still need the fork; that is their side of the socket, not
+      # this one.
+      peer-mmio:
+        suffix: "-peer-mmio"
+        description: >-
+          QEMU from the sbates130272 fork with the x-peer-mmio series,
+          announcing another device's BARs.
+        vars:
+          qemu_repo: https://github.com/sbates130272/qemu.git
+          qemu_commit: 703cf757d7cd5c3898cc50cdc5b2b3af2e7ae1c7
+          qemu_branch: feat/vfio-user-peer-mmio
 
 # The README's pinned-upstream shields, generated by `ci-images-tool.py badges`
 # so that a pin and the badge advertising it cannot drift apart. CI runs
@@ -1119,13 +1265,12 @@ badges:
           short: true
           colour: 006F62
           link: https://github.com/ROCm/rocm-systems/commit/{value}
-        # Links into the fork, not spdk/spdk: the commit only exists there.
         - label: SPDK
           target: ubuntu-spdk-libvfio-user
           var: spdk_commit
           short: true
           colour: 00A3E0
-          link: https://github.com/mmgaggle/spdk/commit/{value}
+          link: https://github.com/spdk/spdk/commit/{value}
         - label: Fio
           target: ubuntu-cuda-rocm-fio
           var: fio_commit

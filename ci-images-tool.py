@@ -974,12 +974,31 @@ def base_image_for(cfg: Config, target: Target) -> str:
     base = base_target(cfg, target)
     if not base:
         return ""
-    # Two override forms: one keyed by the dependant, one keyed by the base.
-    # CI uses the latter to point every dependant at a scratch registry copy
-    # of a base built earlier in the same run, with a single env var.
+    # Three override forms: one keyed by the dependant, two keyed by the base.
+    # CI uses the base-keyed ones to point every dependant at a scratch
+    # registry copy of a base built earlier in the same run, with one env var
+    # per base rather than one per dependant.
+    #
+    # The base-keyed pair is ordered scope-before-image, and that ordering is
+    # load-bearing. BASE_IMAGE_FOR_<base.image> cannot tell
+    # ubuntu-libvfio-user from ubuntu-libvfio-user@sbates-fork, so on its own
+    # it hands every dependant of *either* the ref CI built for the default --
+    # which is how ubuntu-rocm-ernic@sbates-fork and
+    # ubuntu-qemu-libvfio-user@sbates-fork came to be built against upstream
+    # libvfio-user while their tags and labels said vfu.3719c3a. Nothing
+    # caught it because neither image calls a symbol only the fork has;
+    # ubuntu-vfu-doorbell asserts that vfu_mmio_write() is present and failed
+    # the build, which is what surfaced this.
+    #
+    # For a base with no variant the two keys are identical, so this changes
+    # nothing for ubuntu-base or the default ubuntu-libvfio-user.
     override = os.environ.get(f"BASE_IMAGE_{_env_key(target_scope(cfg, target))}", "")
     if not override:
         override = os.environ.get(f"BASE_IMAGE_{_env_key(target.image)}", "")
+    if not override:
+        override = os.environ.get(
+            f"BASE_IMAGE_FOR_{_env_key(target_scope(cfg, base))}", ""
+        )
     if not override:
         override = os.environ.get(f"BASE_IMAGE_FOR_{_env_key(base.image)}", "")
     if not override and target.image == "ubuntu-cuda-rocm-fio":

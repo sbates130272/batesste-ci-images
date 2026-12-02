@@ -182,6 +182,7 @@ jobs:
     outputs:
       base: ${{ steps.refs.outputs.base }}
       vfu: ${{ steps.refs.outputs.vfu }}
+      vfu_fork: ${{ steps.refs.outputs.vfu_fork }}
     steps:
       - uses: actions/checkout@v7
 
@@ -218,6 +219,8 @@ jobs:
           echo "base=${PREFIX}ubuntu-base-${GITHUB_SHA}" \
             >> "$GITHUB_OUTPUT"
           echo "vfu=${PREFIX}ubuntu-libvfio-user-${GITHUB_SHA}" \
+            >> "$GITHUB_OUTPUT"
+          echo "vfu_fork=${PREFIX}ubuntu-libvfio-user-sbates-fork-${GITHUB_SHA}" \
             >> "$GITHUB_OUTPUT"
 
       # cache-from is unconditional: the buildcache package is public, so a
@@ -292,6 +295,58 @@ jobs:
           docker run --rm "${{ steps.refs.outputs.vfu }}" \
             cat /usr/local/share/libvfio-user-commit.txt
 
+      # The third shared base. ubuntu-libvfio-user@sbates-fork is a `bases`
+      # target like the two above, but nothing built it until now: the matrix
+      # resolved every dependant of it through BASE_IMAGE_FOR_UBUNTU_LIBVFIO_USER,
+      # which cannot tell a variant from its default, so ubuntu-rocm-ernic and
+      # ubuntu-qemu-libvfio-user's -sbates-fork variants were built against
+      # upstream libvfio-user and published claiming vfu.3719c3a. Neither calls
+      # a symbol only the fork has, so nothing failed; ubuntu-vfu-doorbell
+      # asserts vfu_mmio_write() is present and did.
+      - name: Compute fork base build args
+        id: forkargs
+        run: |
+          {
+            echo 'args<<ARGS_EOF'
+            ./ci-images-tool.py build-args ubuntu-libvfio-user@sbates-fork
+            echo "BASE_IMAGE=${{ steps.refs.outputs.base }}"
+            echo ARGS_EOF
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build and push ubuntu-libvfio-user@sbates-fork
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ubuntu-libvfio-user/Dockerfile
+          push: true
+          tags: ${{ steps.refs.outputs.vfu_fork }}
+          build-args: |
+            ${{ steps.forkargs.outputs.args }}
+          cache-from: >-
+            type=registry,ref=${{ env.CACHE_REGISTRY }}:ubuntu-libvfio-user-sbates-fork
+          cache-to: >-
+            ${{ env.GHCR_WRITE == 'true'
+              && format('type=registry,mode=max,image-manifest=true,oci-mediatypes=true,ref={0}:ubuntu-libvfio-user-sbates-fork', env.CACHE_REGISTRY)
+              || '' }}
+
+      # Asserted rather than printed, unlike the default above. The whole bug
+      # this base exists to fix was a ref that looked right and carried the
+      # wrong library, and a printed SHA nobody reads would not have caught it.
+      - name: Verify the fork base carries the pinned libvfio-user
+        run: |
+          set -euo pipefail
+          want="$(./ci-images-tool.py config ubuntu-libvfio-user@sbates-fork \
+            --get libvfio_user_commit --env-file /dev/null)"
+          got="$(docker run --rm "${{ steps.refs.outputs.vfu_fork }}" \
+            cat /usr/local/share/libvfio-user-commit.txt)"
+          echo "want=${want}"
+          echo "got=${got}"
+          if [ "${want}" != "${got}" ]; then
+            echo "::error::the fork base carries libvfio-user ${got}, but" \
+                 "images.yml pins ${want}"
+            exit 1
+          fi
+
   build:
     name: Build ${{ matrix.target.key }}
     runs-on: ubuntu-26.04
@@ -321,6 +376,10 @@ jobs:
       # resolution at the images build-bases just published.
       BASE_IMAGE_FOR_UBUNTU_BASE: ${{ needs.build-bases.outputs.base }}
       BASE_IMAGE_FOR_UBUNTU_LIBVFIO_USER: ${{ needs.build-bases.outputs.vfu }}
+      # Keyed by the base's *scope*, which is what lets a dependant of the
+      # fork base resolve to the fork rather than to the default; see
+      # base_image_for() in ci-images-tool.py.
+      BASE_IMAGE_FOR_UBUNTU_LIBVFIO_USER_SBATES_FORK: ${{ needs.build-bases.outputs.vfu_fork }}
     steps:
       - uses: actions/checkout@v7
 
@@ -402,8 +461,24 @@ jobs:
           docker buildx build --push -f ubuntu-libvfio-user/Dockerfile -t "${VFU}" \
             "${ARGS[@]}" --build-arg "BASE_IMAGE=${BASE}" \
             --cache-from "type=registry,ref=${CACHE_REGISTRY}:ubuntu-libvfio-user" .
+          # The fork base is a third shared base, not a variant that can be
+          # skipped: ubuntu-vfu-doorbell and the ernic and qemu -sbates-fork
+          # variants layer on it, and handing them the default above is how
+          # they came to be built against upstream libvfio-user while claiming
+          # vfu.3719c3a.
+          VFU_FORK="${LOCAL_REGISTRY}/ci-base:ubuntu-libvfio-user-sbates-fork-${GITHUB_SHA}"
+          FORK_ARGS=()
+          while IFS= read -r a; do
+              [ -n "${a}" ] && FORK_ARGS+=(--build-arg "${a}")
+          done < <(./ci-images-tool.py build-args ubuntu-libvfio-user@sbates-fork)
+          docker buildx build --push -f ubuntu-libvfio-user/Dockerfile \
+            -t "${VFU_FORK}" \
+            "${FORK_ARGS[@]}" --build-arg "BASE_IMAGE=${BASE}" \
+            --cache-from "type=registry,ref=${CACHE_REGISTRY}:ubuntu-libvfio-user-sbates-fork" .
           echo "BASE_IMAGE_FOR_UBUNTU_BASE=${BASE}" >> "$GITHUB_ENV"
           echo "BASE_IMAGE_FOR_UBUNTU_LIBVFIO_USER=${VFU}" >> "$GITHUB_ENV"
+          echo "BASE_IMAGE_FOR_UBUNTU_LIBVFIO_USER_SBATES_FORK=${VFU_FORK}" \
+            >> "$GITHUB_ENV"
 
       # Pins live only in ci-images-tool.py; the workflow asks for them
       # rather than repeating them, so the two cannot drift.
@@ -567,6 +642,12 @@ jobs:
       # The one run that covers every axis the image claims: memory-backed LBA,
       # file-backed LBA and KV, all in the same subsystem, on a real socket.
       # No hugepages on a GitHub runner, so this also exercises --no-huge.
+      #
+      # No apostrophes anywhere below, including in comments: the whole script
+      # is one single-quoted `bash -c '...'` argument, so an apostrophe closes
+      # it and the rest is re-parsed by the runner's shell. That does not fail
+      # where the typo is -- it silently drops a line and the error surfaces
+      # later as a missing file (FileNotFoundError: /tmp/bdevs.json).
       - name: Run SPDK vfio-user smoke test
         if: matrix.target.image == 'ubuntu-spdk-libvfio-user'
         run: |
@@ -591,13 +672,22 @@ jobs:
               test -S /tmp/vfio-sockets/nvme/cntrl
               test -f /tmp/ns.img
               rpc.py nvmf_get_subsystems > /tmp/subsystems.json
-              python3 -c "import json;subs=[s for s in json.load(open(\"/tmp/subsystems.json\")) if s[\"nqn\"]==\"nqn.2019-07.io.spdk:cnode1\"];got={n[\"nsid\"]:(\"kv\" if \"kvdev_name\" in n else \"lba\") for n in subs[0][\"namespaces\"]};print(\"nsid map\",got);assert got=={1:\"lba\",2:\"lba\",3:\"kv\"},got"
+              rpc.py bdev_get_bdevs > /tmp/bdevs.json
+              # The kind comes from the backing bdev product name: upstream
+              # nvmf_get_subsystems reports no command set per namespace, and
+              # the kvdev_name key the fork emitted went away with it.
+              python3 -c "import json;prod={b[\"name\"]:b.get(\"product_name\",\"\") for b in json.load(open(\"/tmp/bdevs.json\"))};subs=[s for s in json.load(open(\"/tmp/subsystems.json\")) if s[\"nqn\"]==\"nqn.2019-07.io.spdk:cnode1\"];got={n[\"nsid\"]:(\"kv\" if prod.get(n.get(\"bdev_name\"),\"\")==\"KVMalloc disk\" else \"lba\") for n in subs[0][\"namespaces\"]};print(\"nsid map\",got);assert got=={1:\"lba\",2:\"lba\",3:\"kv\"},got"
               # Everything above this line is target-side: it would pass on a
               # build whose KV namespace no host can reach. kv-smoke attaches
               # over the socket and round-trips a key, which is the only check
               # here that covers the KV command set end to end.
               kv-smoke
-              rpc.py kvdev_mem_get_entry KvMem0 kvkey01
+              # The fork had a kvdev_mem_get_entry RPC to read a key back
+              # target-side; the upstream kvmalloc has none. Its I/O stats are
+              # the equivalent evidence that the keys kv-smoke stored were
+              # served by this bdev rather than swallowed somewhere above it.
+              rpc.py bdev_get_iostat --names KvMem0 > /tmp/kv-iostat.json
+              python3 -c "import json;d=json.load(open(\"/tmp/kv-iostat.json\"));b=[x for x in d[\"bdevs\"] if x[\"name\"]==\"KvMem0\"][0];print(\"KvMem0 iostat\",b[\"num_write_ops\"],b[\"bytes_written\"],b[\"num_read_ops\"]);assert b[\"num_write_ops\"]>0 and b[\"num_read_ops\"]>0,b"
               echo "SPDK vfio-user target is serving (PID ${SERVER_PID})"
               kill ${SERVER_PID}
               wait ${SERVER_PID} || true

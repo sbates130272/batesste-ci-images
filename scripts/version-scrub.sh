@@ -285,11 +285,11 @@ if check_nonempty "$SDXI_LATEST" "SDXI HEAD" \
 fi
 
 echo "==> Fetching latest SPDK HEAD..."
-# SPDK tracks a *fork* branch (mmgaggle/spdk@rados-nkv) because the target-side
-# KV command set exists nowhere upstream. A fork branch can be force-pushed or
-# deleted under us, so both the repo and the branch are read from the pin rather
-# than hardcoded: retargeting at spdk/spdk once the KV work lands upstream is
-# then an images.yml edit, not a change here.
+# SPDK tracks spdk/spdk@master. It tracked mmgaggle/spdk@rados-nkv until the
+# NVIDIA target-side KV series landed upstream; reading both the repo and the
+# branch from the pin rather than hardcoding them is what made that retarget an
+# images.yml edit and not a change here, and it is why this still works if the
+# pin ever has to move to a release tag or back onto a fork.
 SPDK_REPO_URL=$(current_pin ubuntu-spdk-libvfio-user spdk_repo)
 SPDK_SLUG=${SPDK_REPO_URL#https://github.com/}
 SPDK_SLUG=${SPDK_SLUG%.git}
@@ -341,20 +341,30 @@ if check_nonempty "$FIO_LATEST" "fio release commit" \
     fi
 fi
 
-# The five -sbates-fork variants carry the host-doorbell-fd libvfio-user, and
-# they exist to be built against the *same* one as the QEMU that talks to them:
+# The five -sbates-fork variants and ubuntu-vfu-doorbell carry the
+# host-doorbell-fd libvfio-user, and they exist to be built against the *same*
+# one as the QEMU that talks to them:
 # a server on one side of VFIO_USER_HOST_DOORBELL_FD and a client on the other
 # have to agree on the opcode. The pin is repeated in each variant because a
 # variant may only override `vars:`, which are taken literally -- there is no
 # var indirection to share, so nothing but this check stops them drifting.
 #
-# Warned about rather than rewritten: these live inside variants: blocks,
-# which replace_in_yaml skips on purpose.
+# Warned about rather than rewritten: all but one live inside variants:
+# blocks, which replace_in_yaml skips on purpose.
+#
+# ubuntu-vfu-doorbell is the exception: a plain image rather than a variant,
+# because it has no upstream-based form to be a variant *of* -- the ringer's
+# vfu_mmio_write() path exists only in the fork. Its pin therefore sits in an
+# ordinary vars: block. That is not an automatic-rewrite hazard (the bumps
+# above replace the *current* literal, which is an upstream SHA and never this
+# one), but it is the one member of the set with no variants: block marking it
+# as deliberately off-upstream, so it is the easiest to move by hand alone.
 FORK_VFU=$(current_pin ubuntu-libvfio-user@sbates-fork libvfio_user_commit)
 for peer in ubuntu-rocm-ernic@sbates-fork:libvfio_user_commit \
             ubuntu-qemu-libvfio-user@sbates-fork:libvfio_user_commit \
             ubuntu-spdk-libvfio-user@sbates-fork:libvfio_user_override_commit \
-            ubuntu-rocm-rocjitsu@sbates-fork:libvfio_user_override_commit; do
+            ubuntu-rocm-rocjitsu@sbates-fork:libvfio_user_override_commit \
+            ubuntu-vfu-doorbell:libvfio_user_commit; do
     peer_target=${peer%%:*}
     peer_var=${peer##*:}
     peer_pin=$(current_pin "$peer_target" "$peer_var")
