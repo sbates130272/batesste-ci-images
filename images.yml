@@ -978,7 +978,7 @@ images:
     job: matrix
     description: >-
       rocm-xio's vfu-doorbell ringee and ringer, built against the
-      host-doorbell libvfio-user fork so the ringer's MMIO write path works.
+      host-doorbell libvfio-user fork.
     base: ubuntu-libvfio-user
     # The fork, and not by preference: the ringer's default write path calls
     # vfu_mmio_write(), which upstream libvfio-user does not have. The
@@ -1156,8 +1156,8 @@ images:
       peer-mmio:
         suffix: "-peer-mmio"
         description: >-
-          QEMU from the sbates130272 fork carrying the x-peer-mmio series, so
-          a vfio-user server can be told another device's BARs.
+          QEMU from the sbates130272 fork with the x-peer-mmio series,
+          announcing another device's BARs.
         vars:
           qemu_repo: https://github.com/sbates130272/qemu.git
           qemu_commit: 703cf757d7cd5c3898cc50cdc5b2b3af2e7ae1c7

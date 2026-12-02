@@ -14,14 +14,14 @@ a guest over a vfio-user socket. It is the device *provider*;
 Worth stating plainly, because the machinery says otherwise. The binary is
 `nvmf_tgt`, the RPCs are `nvmf_create_subsystem` and `nvmf_subsystem_add_ns`,
 and everything is addressed by NQN -- all of which belong to SPDK's NVMe-oF
-*target framework*. SPDK implemented vfio-user as one more transport under
-that framework so it could reuse subsystems, namespaces and controllers.
+*target framework*, under which vfio-user is one more transport, reusing
+subsystems, namespaces and controllers.
 
 None of it reaches the guest. `lib/nvmf/vfio_user.c` calls
 `vfu_pci_init(..., VFU_PCI_TYPE_EXPRESS, ...)`, sets class `01:08:02` (mass
 storage / NVM / NVMe programming interface) and maps the NVMe doorbells into
 BAR0 at offset `0x1000`. The guest enumerates an ordinary PCIe endpoint and
-binds its ordinary `nvme` PCI driver. There is no discovery controller, no
+binds its ordinary `nvme` driver. There is no discovery controller, no
 transport address, and nothing to `nvme connect` to.
 
 Those are the same three lines [`pci-vendor-amd.patch`](pci-vendor-amd.patch)
@@ -33,10 +33,8 @@ The distinction matters in a mixed stack. qemu-minimal's `xio` flavour runs
 RDMA NIC *and* this image serving a **PCIe NVMe** function, behind one guest.
 Calling both "NVMe-oF" makes that stack impossible to reason about.
 
-It completes the set of device servers in this repo:
-[`ubuntu-rocm-ernic`](../ubuntu-rocm-ernic/) serves an RDMA NIC,
-[`ubuntu-rocm-rocjitsu`](../ubuntu-rocm-rocjitsu/) serves a GPU, and this serves
-storage.
+It completes the set of device servers here: ernic serves an RDMA NIC,
+[`ubuntu-rocm-rocjitsu`](../ubuntu-rocm-rocjitsu/) a GPU, this one storage.
 
 ## Base image
 
@@ -46,58 +44,50 @@ SPDK's vfio-user target only builds against libvfio-user's own `spdk` branch,
 which SPDK carries as a submodule. This repo's shared `libvfio_user_commit`
 tracks the qemu-project tree that QEMU and `rocm-ernic` link against, so
 pinning both from `images.yml` would mean a bump to one breaking the other.
-SPDK therefore uses its submodule. That SHA is only known once the clone
-happens, so it cannot be an `images.yml` pin or a label; it is recorded inside
-the image at `/usr/local/share/libvfio-user-commit.txt` and in
-`/usr/local/share/spdk-build.json` instead. For the same reason the tag is
-`spdk.<sha>` alone rather than the two-pin form `rocm-ernic` uses.
+SPDK therefore uses its submodule. That SHA is known only once the clone
+happens, so it cannot be an `images.yml` pin or a label; it is recorded in the
+image at `/usr/local/share/libvfio-user-commit.txt` and in
+`spdk-build.json`. For the same reason the tag is `spdk.<sha>` alone rather
+than the two-pin form `rocm-ernic` uses.
 
 ## Upstream, and what the fork left behind
 
 The default build is [`spdk/spdk`](https://github.com/spdk/spdk) on `master`.
 It was [`mmgaggle/spdk`](https://github.com/mmgaggle/spdk) on `rados-nkv` for
 as long as upstream had the NVMe Key Value command set on the *initiator* only
-(`include/spdk/nvme_kv.h`) and nothing that could serve a KV namespace to a
-guest. The NVIDIA target-side series changed that:
+(`include/spdk/nvme_kv.h`). The NVIDIA target-side series changed that:
+`module/bdev/kvmalloc` serves the command set from an RB tree,
+`lib/nvmf/subsystem.c` takes `CSI_KV` off the bdev so a plain
+`nvmf_subsystem_add_ns` makes a KV namespace, and `lib/nvmf/ctrlr.c` adds KV
+IOCS identify and routes every KV opcode through passthru.
 
-| Upstream | What it gives |
-| --- | --- |
-| `module/bdev/kvmalloc` | the KV bdev, memory backed, serving Store/Retrieve/Delete/Exist/List from an RB tree |
-| `lib/nvmf/subsystem.c` | takes `CSI_KV` off the bdev, so a plain `nvmf_subsystem_add_ns` makes a KV namespace |
-| `lib/nvmf/ctrlr.c` | KV IOCS identify, and every KV opcode routed through passthru |
+Three things did not come with it:
 
-Three things did not come with it, and this image carries the consequences:
+- **The RPC names moved.** `kvdev_mem_create` is `bdev_kvmalloc_create`, and
+  `nvmf_subsystem_add_kv_ns` is plain `nvmf_subsystem_add_ns`.
+- **There is no KV host.** Upstream's only KV test, `test/nvmf/target/kv.sh`,
+  drives the *kernel* nvme driver over TCP and reads identify pages — it
+  issues no KV Store and cannot run over vfio-user. So `kv-host.c` is vendored
+  here: the fork's initiator, trimmed to the upstream command set.
+- **KV Exec and the rados KV backend are gone** with the fork's `kvdev` layer.
+  `kv:mem` is the only KV namespace this image serves.
 
-- **The RPC names moved.** `kvdev_mem_create` is `bdev_kvmalloc_create` and
-  `nvmf_subsystem_add_kv_ns` is plain `nvmf_subsystem_add_ns`. `entrypoint.sh`
-  speaks the upstream spelling.
-- **There is no KV host.** Upstream's only KV test,
-  `test/nvmf/target/kv.sh`, connects the *kernel* nvme driver over TCP and
-  reads identify pages — it issues no KV Store and cannot run over vfio-user.
-  So `kv-host.c` is vendored here: the fork's initiator, trimmed to the
-  upstream command set.
-- **KV Exec and the rados KV backend are gone.** Both were vendor extensions of
-  the fork's `kvdev` layer. `kv:mem` is the only KV namespace this image serves.
+Worth stating plainly: **nothing upstream tests KV over vfio-user.**
+`lib/nvmf/vfio_user.c` has no KV code and carries the command set only through
+the generic passthru path, gated on `transport->opts.disable_command_passthru`.
+The build-time `--kv-check` below is the only standing proof of the
+combination; [ROCm/rocm-xio PR #183](https://github.com/ROCm/rocm-xio/pull/183)
+proved the path on the fork.
 
-One caveat worth stating plainly: **nothing upstream tests KV over
-vfio-user.** `lib/nvmf/vfio_user.c` contains no KV code and carries the command
-set only through the generic passthru path, gated on
-`transport->opts.disable_command_passthru`. The build-time `--kv-check` below is
-the only standing proof of this combination anywhere;
-[ROCm/rocm-xio PR #183](https://github.com/ROCm/rocm-xio/pull/183) proved the
-path on the fork.
-
-It is also not merely untested: it was broken, and
-[`vfio-user-kv-length.patch`](vfio-user-kv-length.patch) is what this image
-carries to fix it. TCP and RDMA take a command's transfer length from the SGL
-in the capsule; vfio-user has no capsule and derives it in
-`get_nvmf_io_req_length()`, which knows only Dataset Management, Copy and block
-I/O. A KV command fell through to `nlb * block_size`, and since CDW12 is not an
-NLB field in a KV command and `kvmalloc` reports a block size of 1, every KV
-command mapped exactly one byte — a KV Store that returned SUCCESS having
-stored one byte of the value. The patch reads the length from CDW10, where the
-Key Value command set puts it, bounded by the transport's `max_io_size`. **It
-belongs upstream**; send it to SPDK and retire it when it lands.
+It was also not merely untested but broken, which
+[`vfio-user-kv-length.patch`](vfio-user-kv-length.patch) fixes. TCP and RDMA
+take a transfer length from the capsule's SGL; vfio-user has none and derives
+it in `get_nvmf_io_req_length()`, which knows only DSM, Copy and block I/O. A
+KV command fell through to `nlb * block_size` — and CDW12 is not an NLB field
+in a KV command, while `kvmalloc` reports a block size of 1 — so every KV
+command mapped one byte, and KV Store returned SUCCESS having stored one byte
+of the value. The patch reads the length from CDW10, bounded by the transport's
+`max_io_size`. **It belongs upstream**; retire it when it lands there.
 
 ## What is installed
 
@@ -118,27 +108,25 @@ initiator rather than TCP and vfio-user only. Enabled, not exercised — the
 entrypoint creates a `VFIOUSER` transport and nothing in this repo's CI stands
 up a verbs device, so an RDMA caller brings their own `SPDK_JSON_CONFIG`.
 
-`--target-arch=corei7`: SPDK's `configure` defaults to `native`, which compiles
-both SPDK and its bundled DPDK for whatever CPU did the build. The resulting
-image runs only on a host at least as capable as the builder, and fails with
-`Illegal instruction` rather than a legible error when it is not — including
-across a shared layer cache, where the machine that compiled SPDK and the
-machine that runs it need not be the same. `corei7` is what DPDK's own
-`generic` resolves to on x86, so the floor is the vendor's baseline rather than
-a number chosen here.
+`--target-arch=corei7`: SPDK's `configure` defaults to `native`, compiling both
+SPDK and its bundled DPDK for whatever CPU did the build. The image then runs
+only on a host at least as capable as the builder, failing with `Illegal
+instruction` rather than a legible error — including across a shared layer
+cache, where the machine that compiled SPDK and the one that runs it need not
+be the same. `corei7` is what DPDK's own `generic` resolves to on x86, so the
+floor is the vendor's baseline rather than a number chosen here.
 
 **No Ceph, deliberately.** The image builds without `--with-rbd`, so
-`CONFIG_RBD` is off and ~1 GB of Ceph daemons stays out of the image. Under the
-fork that cost a KV backend; upstream it costs nothing, because `kvmalloc` is
-memory backed, built unconditionally and has no Ceph path at all. The
-Ceph-backed KV reproduction case lives in rocm-xio PR #183.
+`CONFIG_RBD` is off and ~1 GB of Ceph daemons stays out. Under the fork that
+cost a KV backend; upstream it costs nothing, since `kvmalloc` is memory backed
+and has no Ceph path. The Ceph-backed KV case lives in rocm-xio PR #183.
 
 A build-time probe starts the target, creates one memory-backed LBA namespace,
-one file-backed LBA namespace and one KV namespace, asserts the vfio-user socket
-appears and asserts the target reports those namespaces at the NSIDs it was
-asked for — so an upstream whose RPC names have moved, or whose namespace add
-silently no-ops, fails the image build rather than a deployment. That is not
-hypothetical: leaving the fork moved both RPC names this image calls.
+one file-backed LBA namespace and one KV namespace, and asserts both that the
+vfio-user socket appears and that the target reports those namespaces at the
+NSIDs asked for — so an upstream whose RPC names moved, or whose namespace add
+silently no-ops, fails the build rather than a deployment. Not hypothetical:
+leaving the fork moved both RPC names this image calls.
 
 ## Usage
 
@@ -208,20 +196,19 @@ Every check above is target-side: they say what the target was configured with,
 not whether a host can drive it. `kv-smoke` closes that gap. It attaches over
 the same vfio-user socket a guest would use, finds the first namespace whose
 command set identifier is KV, and round-trips a key through Store, Retrieve,
-Exist, Delete and List, then asserts KV Exec is refused for an op-ID no
-allowlist names:
+Exist, Delete and List — checking that Exist and Delete on an absent key report
+`0x87` rather than succeeding:
 
 ```bash
 docker exec <container> kv-smoke
 ```
 
-The work is done by `kv-host`, built from `kv-host.c` in this directory and
-installed on `PATH`. It is the fork's `test/nvmf/kv/kv_host.c` trimmed to the
-command set upstream serves, carrying the `--no-huge` and core-mask handling a
-container needs (upstream test apps take no EAL arguments, so it reads
-`KV_HOST_NO_HUGE`, `KV_HOST_MEM_SIZE` and `KV_HOST_CPUMASK` instead). It is
-vendored because upstream SPDK ships no KV host at all — see
-[Upstream, and what the fork left behind](#upstream-and-what-the-fork-left-behind).
+The work is done by `kv-host`, built from `kv-host.c` here and installed on
+`PATH`: the fork's `test/nvmf/kv/kv_host.c` trimmed to the command set upstream
+serves, carrying the `--no-huge` and core-mask handling a container needs
+(upstream test apps take no EAL arguments, so it reads `KV_HOST_NO_HUGE`,
+`KV_HOST_MEM_SIZE` and `KV_HOST_CPUMASK` instead). It is vendored because
+upstream ships no KV host at all.
 
 Two things to know before running it. **libvfio-user serves one client at a
 time**, so it cannot attach to a socket a guest already holds — stop the guest
@@ -241,19 +228,18 @@ docker run --rm \
   --kv-check
 ```
 
-This is the first thing to run when a guest reports that KV I/O fails, because
-it splits the question in two. If `kv-smoke` passes, the target, the KV bdev and
-the KV command set are all working and the fault is above the socket — most
-often the wrong NSID (see below), the wrong controller, or a guest that never
-enumerated the namespace. If it fails, the fault is at or below the socket and
-the output names the phase that broke.
+Run this first when a guest reports KV I/O failing: it splits the question in
+two. If `kv-smoke` passes, the target, the KV bdev and the command set all
+work and the fault is above the socket — most often the wrong NSID (below), the
+wrong controller, or a guest that never enumerated the namespace. If it fails,
+the fault is at or below the socket and the output names the phase.
 
 ### Namespace grammar
 
-`NVME_NAMESPACES` is a comma-separated list of `kind:backing[:args]`. All of
-them land in one subsystem, so a single controller can present both command
-sets — `lib/nvmf/subsystem.c` takes the command set of each namespace from its bdev,
-and `lib/nvmf/ctrlr.c` routes the KV ones through passthru.
+`NVME_NAMESPACES` is a comma-separated list of `kind:backing[:args]`. All land
+in one subsystem, so a single controller can present both command sets:
+`lib/nvmf/subsystem.c` takes the command set of a namespace from its bdev, and
+`lib/nvmf/ctrlr.c` routes the KV ones through passthru.
 
 | Spec | Backing | Notes |
 | --- | --- | --- |
@@ -261,17 +247,16 @@ and `lib/nvmf/ctrlr.c` routes the KV ones through passthru.
 | `lba:aio:<path>[:<blocklen>]` | file | created sparsely at `SPDK_AIO_DEFAULT_SIZE` (1G) if absent |
 | `kv:mem[:<max_value_size>[:<max_key_size>]]` | memory | both in bytes; `max_key_size` may not exceed 16 |
 
-**The second `kv:mem` field changed meaning with the move upstream.** It used
-to be `max_num_keys`, which the fork's `kvdev` took. `kvmalloc` has no key count
-limit — its KV Identify page reports `mnks=0`, "no maximum indicated" — and the
-limit it does enforce is the key *size*, so that is what the field sets now
-(`bdev_kvmalloc_create --max-key-size`). A config passing the old meaning will
-either be rejected (anything above 16) or quietly set a key length limit.
+**The second `kv:mem` field changed meaning with the move upstream.** It was
+`max_num_keys`, which the fork's `kvdev` took; `kvmalloc` has no key count
+limit (its KV Identify reports `mnks=0`) and enforces a key *size* instead, so
+that is what the field sets now. A config passing the old meaning is either
+rejected above 16 or quietly sets a key length limit.
 
-**There is no file-backed KV namespace.** `kvmalloc` is upstream's only KV bdev
-and it is memory backed; the fork's Ceph-backed `kvdev_rados` went with the
-fork. So "memory and files" is available on the LBA side and memory-only on the
-KV side; `kv:` with any other backing fails with a message saying so.
+**There is no file-backed KV namespace.** `kvmalloc` is upstream's only KV
+bdev and it is memory backed; the Ceph-backed `kvdev_rados` went with the fork.
+So files are an LBA-side option only, and `kv:` with any other backing fails
+with a message saying so.
 
 ### Namespace IDs
 
@@ -288,12 +273,11 @@ With the default `NVME_NAMESPACES` the KV namespace is NSID **2**, not 1.
 
 A Linux guest will not hand you the answer either: it enumerates no block
 device for a KV namespace, so `/dev/nvmeXnY` exists only for the LBA ones and
-KV traffic has to go through a passthrough ioctl naming the NSID itself. A
-completion carrying status `0x0b` (Invalid Namespace or Format) means that NSID
-is not present on the controller the command reached — the KV command set's own
-failures are `0x85`–`0x89` (invalid value size, invalid key size, key does not
-exist, …). So `0x0b` is a question about which namespace and which controller,
-not about KV; `kv-smoke` above settles whether the target side works at all.
+KV traffic goes through a passthrough ioctl naming the NSID itself. Status
+`0x0b` (Invalid Namespace or Format) means that NSID is not present on the
+controller the command reached — the KV command set's own failures are
+`0x85`–`0x89`. So `0x0b` is a question about which namespace and controller,
+not about KV; `kv-smoke` settles whether the target side works at all.
 
 ### Value size
 
@@ -305,10 +289,10 @@ rejects any Store, Retrieve or List whose length exceeds the transport's
 
 Raising it is not available: `nvmf_create_transport -i` would lift the length
 check, but `nvme_cmd_map_prps` refuses more than `NVMF_REQ_MAX_BUFFERS` (33)
-iovecs, so a PRP command cannot describe more than ~32 pages of payload however
-the transport is configured. The `max_value_len` argument to `kv:mem` therefore
+iovecs, so a PRP command cannot describe more than ~32 pages however the
+transport is configured. The `max_value_size` argument to `kv:mem` therefore
 only lowers the ceiling — raising it above 128 KiB advertises a capacity the
-transport will not carry. Clients that default to a larger value size (rocm-xio's
+transport will not carry. Clients defaulting to more (rocm-xio's
 `--value-size` follows `--data-buffer-size`, 1 MiB) must be told a smaller one.
 
 ### Environment
@@ -328,10 +312,10 @@ transport will not carry. Clients that default to a larger value size (rocm-xio'
 | `SPDK_JSON_CONFIG` | unset | an SPDK JSON config naming the transports, bdevs, subsystems and listeners itself |
 
 `SPDK_JSON_CONFIG` skips the RPC generation above and execs
-`nvmf_tgt --json <file>`, for a caller who wants full SPDK expressiveness.
+`nvmf_tgt --json <file>`, for a caller wanting full SPDK expressiveness.
 `SPDK_HUGE`, `SPDK_MEM_SIZE` and `SPDK_CPUMASK` still apply: those become DPDK
-EAL arguments, which an SPDK JSON config has no way to express, so a JSON run on
-a host without hugepages would otherwise fail at EAL init.
+EAL arguments, which a JSON config cannot express, so a JSON run on a host
+without hugepages would otherwise fail at EAL init.
 
 One gotcha if the config came from `rpc.py save_config`: SPDK writes
 `"adrfam": "unknown"` into a `VFIOUSER` listener and then rejects its own output
@@ -341,11 +325,11 @@ on load with `Invalid adrfam: unknown`. Delete that key from the
 ### Hugepages
 
 SPDK normally allocates from hugepages, which a container does not get unless
-it is privileged or `/dev/hugepages` is mounted with pages already reserved.
+it is privileged or `/dev/hugepages` is mounted with pages reserved.
 `SPDK_HUGE=auto` detects this and falls back to `--no-huge -s $SPDK_MEM_SIZE`,
 which is what makes a plain `docker run` work. The device still reaches guest
-RAM either way: that memory arrives as an mmap-able descriptor over the
-vfio-user socket, not from SPDK's own pool.
+RAM either way: that memory arrives as an mmap-able descriptor over the socket,
+not from SPDK's own pool.
 
 To use real hugepages instead:
 
@@ -381,7 +365,7 @@ the `memory-backend-memfd,share=on` the device needs to reach guest RAM, so no
 change to that image is required. That substitution is the reason to go through
 the entrypoint rather than hand-rolling the QEMU line: without the shared
 backend the device sees no guest memory and every DMA fails. It also waits up
-to 30s for the socket, so the two containers can start in either order.
+to 30s for the socket, so the containers can start in either order.
 
 `VFIO_USER_SOCKET` is `amd64` only -- QEMU there is built
 `--target-list=x86_64-softmmu`, and the entrypoint rejects any other arch
@@ -505,15 +489,10 @@ default with it. Re-check that "8 ahead, 0 behind" whenever `spdk_commit` moves
 far, because the submodule moves with it.
 
 This used to need a patch as well, and no longer does. `vfu_setup_device_dma()`
-gained a `max_regions` parameter that SPDK's two call sites —
-`lib/nvmf/vfio_user.c` (the vfio-user NVMe target this image exists for) and
-`lib/vfu_tgt/tgt_endpoint.c` (the virtio target) — did not pass, so the variant
-carried `vfu-max-dma-regions.patch` to supply it. Upstream passes it itself now
-(`NVMF_VFIO_USER_MAX_DMA_REGIONS` and `VFU_TGT_MAX_DMA_REGIONS`, both 64), so
-the patch is gone; raising the limit is an edit to those defines. The other
-signatures that changed over the same range, `vfu_sgl_read()` and
-`vfu_sgl_write()`, SPDK does not call — it uses
-`vfu_addr_to_sgl`/`vfu_sgl_get`/`vfu_sgl_put`, which are unchanged.
+gained a `max_regions` parameter that SPDK's two call sites did not pass, so
+the variant carried `vfu-max-dma-regions.patch` to supply it. Upstream passes
+it itself now (`NVMF_VFIO_USER_MAX_DMA_REGIONS` and `VFU_TGT_MAX_DMA_REGIONS`,
+both 64), so the patch is gone; raising the limit is an edit to those defines.
 
 With the override, SPDK's vfio-user target can call `vfu_setup_host_doorbell_cb()` and
 ring a host MMIO doorbell with one `eventfd_write()` rather than sending a
