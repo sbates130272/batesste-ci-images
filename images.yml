@@ -79,7 +79,7 @@ defaults:
   # Shared by more than one image, so they cannot be owned by any single one.
   vars:
     libvfio_user_repo: https://gitlab.com/qemu-project/libvfio-user.git
-    libvfio_user_commit: 196eb1787f59c0be810198b7cee20c1484c8fc68
+    libvfio_user_commit: 9d0916ca667df86cd4a398dc3d0f2eca39a47fc0
     # The guest the compose smoke test boots behind these containers. This repo
     # builds no guest: qemu-minimal bakes and publishes the one rocm-golden
     # qcow2 as an ORAS artifact, and this names a build of it.
@@ -90,11 +90,26 @@ defaults:
     # qemu-minimal has repinned to them and published.
     #
     # So this tag is *expected* to lag qemu_minimal_commit, and does today:
-    # gac6c325 is the qemu-minimal the guest was baked from, and the pin below
-    # has since moved to fddac6f. That is the documented ordering -- server
+    # g0a9f6c7 is the qemu-minimal the guest was baked from, and the pin below
+    # is seven commits ahead of it. That is the documented ordering -- server
     # pins first, then qemu-minimal republishes a guest against them, then this
     # takes it -- not drift. Do not "fix" it by matching the two by hand.
-    guest_qcow2: docker.io/sbates130272/qemu-tool-rocm-golden:20261119.gac6c325
+    #
+    # Moved 2026-12-04, 20261119.gac6c325 -> 20261203.g0a9f6c7. Taken ahead of
+    # a release here rather than after one, which the paragraph above would
+    # normally forbid, because the contract this pin exists to protect did not
+    # move: at both 0a9f6c7e and the qemu-minimal the old guest was baked from,
+    # vm-rocm-golden.yml carries the same ernic_source_pin (90434a23) and the
+    # same ionic_kernel_pin (v7.2.6). The guest's drivers are therefore the
+    # ones it had, built against the same kernel. What the newer bake buys is
+    # the host side -- a no-password-login image, a bake that does not need a
+    # signing key, and the kernel-by-XML lane -- none of which the guest's
+    # agreement with these servers depends on.
+    #
+    # That reasoning is specific to this move. The next one goes back to
+    # waiting for a release, because the -sbates-fork tags all changed in this
+    # same commit and no guest has been baked against them yet.
+    guest_qcow2: docker.io/sbates130272/qemu-tool-rocm-golden:20261203.g0a9f6c7
 
 # Retention for `ci-images-tool.py prune`. Only the immutable, fingerprinted
 # date tags are ever candidates: every rolling alias (latest, the bare variant,
@@ -200,9 +215,10 @@ images:
           libvfio-user from the sbates130272 fork, adding the host MMIO
           doorbell fd protocol (opcode 19) and vfu_mmio_write() on top of the
           pinned upstream commit.
-        # feat/host-doorbell-fd, rebased onto the libvfio_user_commit above:
-        # this is that tree plus four commits, not a divergent one. Two paths
-        # for a server to reach host MMIO without a REGION_WRITE round trip:
+        # host-doorbell-fd-rebase, rebased onto the libvfio_user_commit above:
+        # this is that tree plus four commits, not a divergent one -- `compare`
+        # against qemu-project master reports ahead=4, behind=0. Two paths for
+        # a server to reach host MMIO without a REGION_WRITE round trip:
         #
         #   VFIO_USER_HOST_DOORBELL_FD (opcode 19) and
         #   vfu_setup_host_doorbell_cb() -- the client pushes an eventfd per
@@ -219,9 +235,23 @@ images:
         # qemu-project master and skips variants, which is right -- this is not
         # an upstream ref. Move it by hand, and move the default to the new
         # rebase base in the same commit.
+        #
+        # Moved 2026-12-04, 3719c3a -> d22632a, rebasing the four commits from
+        # 5b9c722 (#885) onto 9d0916c (#928). The rebase was not optional: #928
+        # is upstream's own rework of the small-64-bit-BAR fix the fork's old
+        # base carried, so leaving the fork on #885 would have had it shipping
+        # a superseded form of a fix the default already had. Opcode 19 is
+        # still unclaimed upstream -- VFIO_USER_HOST_DOORBELL_FD is the last
+        # entry before VFIO_USER_MAX -- and the header diff against master is
+        # additive only, +54 in include/libvfio-user.h and +21 in
+        # include/vfio-user.h with no deletions, which is what lets rocjitsu's
+        # hand-listed rj_libvfio_user.cmake build this tree unchanged.
+        #
+        # ubuntu-rocm-rocjitsu@sbates-fork moved in the same commit and has to:
+        # that branch's rj_libvfio_user.cmake names this SHA itself.
         vars:
           libvfio_user_repo: https://github.com/sbates130272/libvfio-user.git
-          libvfio_user_commit: 3719c3a852820502a7adc9c0c363fd64d48addf0
+          libvfio_user_commit: d22632a4f1218bd330b70898296b56e727b2f232
 
   ubuntu-kernel-build:
     job: matrix
@@ -450,7 +480,7 @@ images:
         # Must equal ubuntu-libvfio-user@sbates-fork; see the note there.
         vars:
           libvfio_user_repo: https://github.com/sbates130272/libvfio-user.git
-          libvfio_user_commit: 3719c3a852820502a7adc9c0c363fd64d48addf0
+          libvfio_user_commit: d22632a4f1218bd330b70898296b56e727b2f232
 
   ubuntu-rocm-rocjitsu:
     job: matrix
@@ -551,8 +581,39 @@ images:
       # frozen as a result: version-scrub.sh stops tracking the branch head
       # while patches/ is non-empty and reports the count instead. Retire the
       # patch when the fix lands upstream and the pin unfreezes itself.
+      #
+      # Moved 2026-12-04, 986a5c8 -> 9e3c07b, 903 commits and nothing behind.
+      # Unusually, this bump was not a choice about what to take but about what
+      # the patch could still be applied to. Upstream reworked the *write* half
+      # of the two call sites above into an EINTR retry loop
+      # (`while (::write(...) < 0 && errno == EINTR)`), which consumes the
+      # result properly rather than casting it away. That hunk of our patch
+      # therefore neither applies nor reverse-applies to any current ref, and
+      # the Dockerfile's patch loop fails the build on exactly that condition
+      # -- so the patch had to lose the hunk, and the moment it does, 986a5c8
+      # fails the assert that it has one. Patch and pin are one change.
+      #
+      # The read half is still outstanding on develop: vfio_device_host.cpp
+      # still has `(void)::read` here, so the remaining single hunk applies.
+      #
+      # Two other things came with this window, neither of which changes what
+      # this image serves but both of which moved comments elsewhere:
+      #
+      #   - rj_libvfio_user.cmake no longer carries a libvfio-user patch of its
+      #     own. It used to pin nutanix v0.8 (37491ed) and `git apply` a
+      #     one-hunk small-64-bit-BAR fix; it now pins 5b9c722 (#885), which is
+      #     that fix upstream. So a default build bundles 5b9c722, not v0.8 --
+      #     see the libvfio_user_override_* note below and the Dockerfile.
+      #   - gfx1250_mi455x.json now states vm.gpu.device.local_mem_size
+      #     463856467968 (~432 GiB) rather than 256 GiB. `max` is unchanged at
+      #     274877906944: 512 GiB does not fit inside 432, so the largest power
+      #     of two within it is still 256 GiB. Still no pci block.
+      #
+      # Checked against 9e3c07b before moving, same list as last time: the
+      # three behaviour markers are present, vfio_server.cpp still logs
+      # "vfu: serving", and no vfu source mentions "aperture".
       rocjitsu_commit:
-        value: 986a5c8e6580c5cdf7f367a13d23a371823d5354
+        value: 9e3c07b333683e474380d763d1983c72ea134949
         env: ROCM_ROCJITSU_COMMIT
       # Compile-time log groups (emulation/rocjitsu/cmake/rj_log.cmake): OFF,
       # ALL, a comma-separated subset of VM, CP, DBT_HOOKS, PLUGINS, DRIVER, or
@@ -625,9 +686,12 @@ images:
         value: max
         env: ROCM_ROCJITSU_VRAM_APERTURE
       # Empty means "whatever emulation/rocjitsu/cmake/rj_libvfio_user.cmake
-      # pins", which is nutanix/libvfio-user at v0.8. The sbates-fork variant
-      # below fills these in and the Dockerfile redirects the fetch through
-      # FETCHCONTENT_SOURCE_DIR_LIBVFIO-USER.
+      # pins", which at the pinned commit is nutanix/libvfio-user at 5b9c722.
+      # That was v0.8 (37491ed) plus a locally applied small-64-bit-BAR patch
+      # until 9e3c07b; upstream took the fix as #885 and dropped its patch
+      # machinery, so the declared pin now *is* the fixed tree. The sbates-fork
+      # variant below fills these in and the Dockerfile redirects the fetch
+      # through FETCHCONTENT_SOURCE_DIR_LIBVFIO-USER.
       #
       # Named _override_ and deliberately *not* the shared libvfio_user_repo /
       # libvfio_user_commit: those always hold a real upstream SHA, so reusing
@@ -664,24 +728,27 @@ images:
       "{ns}.libvfio-user.repo": "{libvfio_user_override_repo}"
       "{ns}.libvfio-user.commit": "{libvfio_user_override_commit}"
     variants:
-      # rocjitsu built against the host-doorbell-fd fork rather than the v0.8
-      # its own cmake declares, completing the set: with this, all four
+      # rocjitsu built against the host-doorbell-fd fork rather than the
+      # 5b9c722 its own cmake declares, completing the set: with this, all four
       # vfio-user servers and the QEMU that talks to them can be built against
       # one libvfio-user.
       #
       # Buildable because this is a short forward step on the very tree
-      # rocjitsu already pins, not a cross-tree swap: nutanix v0.8 is commit
-      # 37491ed, the fork base 8039244 is five commits later, and the fork adds
-      # two more. The only public-header change is additive --
-      # vfu_host_doorbell_cb_t and vfu_setup_host_doorbell_cb() -- so every
-      # vfu_* symbol vfio_device_host.cpp uses is declared identically in both,
-      # and lib/'s source list is unchanged, which matters because
+      # rocjitsu already pins, not a cross-tree swap -- and as of 2026-12-04 it
+      # is a shorter step than it has ever been. Upstream's declared pin is now
+      # 5b9c722 (#885) and the fork is 9d0916c (#928) plus four commits, so the
+      # gap is eleven upstream commits rather than the twelve-plus-a-local-patch
+      # it was when upstream still pinned v0.8. The only public-header change
+      # is additive -- vfu_host_doorbell_cb_t, vfu_setup_host_doorbell_cb() and
+      # vfu_mmio_write(), +54 and +21 lines with no deletions -- so every vfu_*
+      # symbol vfio_device_host.cpp uses is declared identically in both, and
+      # lib/'s source list is unchanged, which matters because
       # rj_libvfio_user.cmake hand-lists those files.
       #
       # Unlike the ernic and spdk variants, this one is not just "the same
       # source against a newer library": it pins a different rocjitsu as well.
-      # users/stebates/rocjitsu-vfio-doorbell is the first consumer of the
-      # protocol anywhere -- vfio_device_host.cpp calls
+      # users/stebates/rocjitsu-vfio-doorbell-rebase is the first consumer of
+      # the protocol anywhere -- vfio_device_host.cpp calls
       # vfu_setup_host_doorbell_cb() once and vfu_mmio_write() three times --
       # so this is the image where the doorbell path is actually exercised
       # rather than merely linkable.
@@ -694,45 +761,43 @@ images:
       # all. All three PRs on it have now landed: #13851 on 2026-10-22, so it
       # is already inside the *previous* default pin; #13852 as 1fb2065f3 on
       # 2026-11-12; and #13854, the docs one, the same day. The default target
-      # at 986a5c8 therefore carries the whole peer-fabric stack, and the
-      # argument for this variant is back to the doorbell commit alone.
+      # therefore carries the whole peer-fabric stack, and the argument for
+      # this variant is back to the doorbell commit alone.
       #
       # What remains true, and is the only reason to keep it: no upstream CI
-      # enables ROCJITSU_ENABLE_VFIO, and users/stebates/rocjitsu-vfio-doorbell
-      # is still the first and only consumer of VFIO_USER_HOST_DOORBELL_FD
-      # anywhere.
+      # enables ROCJITSU_ENABLE_VFIO, and
+      # users/stebates/rocjitsu-vfio-doorbell-rebase is still the first and
+      # only consumer of VFIO_USER_HOST_DOORBELL_FD anywhere.
       #
-      # What that costs is now much worse than it was. The branch was "three
-      # commits on, fifteen behind"; against 986a5c8 it is roughly eleven
-      # hundred behind, and the two targets are nowhere near comparable builds.
-      # Rebase it onto develop -- at which point the two Gutierrez commits drop
-      # out of the branch as already-merged and only the doorbell work is left,
-      # which is a much smaller thing to carry. Until then, do not read a
-      # difference between this image and the default as a doorbell effect.
+      # What that costs is now as small as it gets, which is the other half of
+      # the 2026-12-04 move. The branch used to be eleven hundred commits
+      # behind the default and the two were nowhere near comparable builds; it
+      # has been rebased, and is now two commits on top of the very develop SHA
+      # the default pins -- the doorbell work, and a cmake commit naming the
+      # libvfio-user fork. So a difference between this image and the default
+      # *is* readable as a doorbell effect again, which was the whole point.
       # Watch the branch: a force-push there strands this pin the way it
       # stranded the c46f6fce937 SHA an earlier note recommended.
       #
-      # The doorbell commit also carries a one-line fix to Tony's
-      # vfio_target_grants.cpp, and one to his line in vfio_device_host.cpp:
-      # both wrote (void)::read/::write to discard a warn_unused_result, which
-      # clang accepts and gcc does not, so his stack does not compile under the
-      # -Wall -Wextra -Wpedantic -Werror that rocjitsu's own CMakeLists sets
-      # for the gcc-14 this image builds with. Reported upstream. Since #13852
-      # has now merged, develop carries its own form of both lines, so the
-      # rebase above is where this gets settled: take develop's, and if the
-      # default target builds clean under gcc-14 at 986a5c8 -- it does -- the
-      # local fix has served its purpose and should not be carried forward.
+      # The gcc-14 question an earlier note left open is settled, and settled
+      # the way it said to settle it. The branch takes develop's own form for
+      # both call sites: the EINTR retry loop upstream wrote for
+      # vfio_target_grants.cpp, and [[maybe_unused]] for the vfio_device_host.cpp
+      # read that upstream still has not fixed. That second one is the single
+      # hunk ubuntu-rocm-rocjitsu/patches/ still carries for the default, which
+      # is why the patch loop reports it as already present here and applies
+      # nothing. Nothing local is carried forward.
       sbates-fork:
         suffix: "-sbates-fork"
         description: >-
-          rocjitsu from the vfio-doorbell branch, built against the sbates130272
-          libvfio-user fork, calling the host MMIO doorbell and vfu_mmio_write
-          paths rather than only linking against them.
+          rocjitsu from the vfio-doorbell-rebase branch, built against the
+          sbates130272 libvfio-user fork, calling the host MMIO doorbell and
+          vfu_mmio_write paths rather than only linking against them.
         vars:
           # A branch head, so a force-push rebuilds something different under
           # the same tag. Pinned by SHA for that reason, like every other fork
           # pin here. version-scrub.sh skips variants, so it will not move.
-          rocjitsu_commit: 3141e64ee3b76a44c13726f0d08995c035f70f4e
+          rocjitsu_commit: 91d84a7a6892222eed434101ea10ac0b299a429c
           # This branch already points its own rj_libvfio_user.cmake at the
           # fork at exactly this SHA, so the override below is belt-and-braces
           # rather than the mechanism. Kept deliberately: it pins the library
@@ -740,7 +805,7 @@ images:
           # build-time assert checks. Must equal ubuntu-libvfio-user@sbates-fork;
           # see the note there.
           libvfio_user_override_repo: https://github.com/sbates130272/libvfio-user.git
-          libvfio_user_override_commit: 3719c3a852820502a7adc9c0c363fd64d48addf0
+          libvfio_user_override_commit: d22632a4f1218bd330b70898296b56e727b2f232
         # The default tag names rocjitsu alone, because upstream's libvfio-user
         # pin is not a var here. This one must name both, or it collides with
         # the default on the same rocjitsu_commit.
@@ -791,8 +856,30 @@ images:
       # tests/test_playbook_pins.py compares it with this image's tag. The
       # guest drives the device this image serves: sdxi_user.h is the uapi both
       # sides agree on, and the completion interrupt is a contract beside it.
+      #
+      # Moved 2026-12-04, dfd76f2 -> fc99487, and this is the force-push the
+      # paragraph above describes rather than a fast-forward: against the old
+      # pin the branch reports diverged, 2397 ahead and 23 behind, because it
+      # was rebased onto a much newer develop. It is 23 commits on develop now.
+      #
+      # What that does *not* change is this image. The emulation/sdxi tree is
+      # byte-identical at both commits -- same tree SHA, 0bdbe7d2 -- so the
+      # server built here is the same server. All 23 commits land in sdxi_char
+      # and sdxi_cli, the guest-side kernel driver and CLI, which this image
+      # does not build. The one real difference in the image is the version
+      # string: SdxiGitInfo.cmake shells out to git, so `rocm-sdxi -V` reports
+      # the new SHA.
+      #
+      # Which makes this bump a trigger rather than an upgrade. The driver work
+      # is substantial -- io_uring_cmd phases 1 and 2, SDXI_IOC_DMABUF_COPY,
+      # the INFO/STATS ioctls, MODULE_IMPORT_NS("DMA_BUF") for kernel >= 6.13,
+      # and fc99487 itself taking the new io_uring task-work callback type --
+      # and none of it reaches a guest until qemu-minimal moves sdxi_source_pin
+      # to match and rebakes. Until it does, its tests/test_playbook_pins.py
+      # fails against this tag, which is the intended signal and not a problem
+      # to fix here.
       sdxi_commit:
-        value: dfd76f23f6f10561333fc0a9a9f23e9f3b255c04
+        value: fc99487b8e7a46e58624b6e4a2d94c639763b680
         env: ROCM_SDXI_COMMIT
       # Empty means "whatever emulation/sdxi/cmake/SdxiVfioUser.cmake pins",
       # which is nutanix/libvfio-user at v0.8. Declared now, with no variant
@@ -894,7 +981,7 @@ images:
         value: master
         env: SPDK_BRANCH
       spdk_commit:
-        value: ba68c8a9623308bcd1184b06943aa1a6bdaaffb8
+        value: 5e718baec525c8da03c4469cf1d55464fc580927
         env: SPDK_COMMIT
       # Empty means "use the submodule", which is the default and the whole
       # reason this image does not layer on ubuntu-libvfio-user. The
@@ -951,7 +1038,7 @@ images:
         # Must equal ubuntu-libvfio-user@sbates-fork; see the note there.
         vars:
           libvfio_user_override_repo: https://github.com/sbates130272/libvfio-user.git
-          libvfio_user_override_commit: 3719c3a852820502a7adc9c0c363fd64d48addf0
+          libvfio_user_override_commit: d22632a4f1218bd330b70898296b56e727b2f232
         # The submodule SHA is not knowable until build time, so the default
         # tag names SPDK alone. This one can name both, and must: otherwise it
         # collides with the default on the same spdk_commit.
@@ -1028,7 +1115,7 @@ images:
       # it, and the inherited default is the *upstream* pin, which would put a
       # libvfio-user this image was not built against into its own tag.
       libvfio_user_repo: https://github.com/sbates130272/libvfio-user.git
-      libvfio_user_commit: 3719c3a852820502a7adc9c0c363fd64d48addf0
+      libvfio_user_commit: d22632a4f1218bd330b70898296b56e727b2f232
     build_args:
       ROCM_XIO_REPO: "{rocm_xio_repo}"
       ROCM_XIO_BRANCH: "{rocm_xio_branch}"
@@ -1061,7 +1148,7 @@ images:
       qemu_commit: v11.1.4
       # Where the qemu-tool CLI is installed from.
       qemu_minimal_repo: https://github.com/sbates130272/qemu-minimal.git
-      qemu_minimal_commit: b77378b1c020fc55c63e3aa8f69cf8d799e4d7d9
+      qemu_minimal_commit: c1f776553045c5de6dd6317efdce37a311f7f923
       # Provenance only, and empty here: the default target builds a release
       # tag, which belongs to no branch. A fork variant fills it in and the
       # label appears only there.
@@ -1127,7 +1214,7 @@ images:
           # Restated so the tag and the labels name what the image actually
           # carries; base_variant alone only changes which base it builds FROM.
           libvfio_user_repo: https://github.com/sbates130272/libvfio-user.git
-          libvfio_user_commit: 3719c3a852820502a7adc9c0c363fd64d48addf0
+          libvfio_user_commit: d22632a4f1218bd330b70898296b56e727b2f232
 
       # The x-peer-mmio series: a vfio-user client that announces *another*
       # device's BARs to the server, so a server can reach a peer device's

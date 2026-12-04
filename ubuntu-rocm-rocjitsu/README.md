@@ -42,42 +42,45 @@ transport has to be the one upstream tested against.
   the libvfio-user and json-c tags built against, and the guest tools shipped.
   The dependency tags are read out of `cmake/rj_libvfio_user.cmake` at build
   time rather than restated, so an upstream bump cannot leave them lying.
-  `local_patches` is present and empty -- see [Local patches](#local-patches).
+  `local_patches` names what this repo applied, which is one patch on the
+  default target and none on `sbates-fork` -- see
+  [Local patches](#local-patches).
 
   Three fields describe libvfio-user, because the cmake states what upstream
-  *declares* and the `sbates-fork` variant builds something else:
-  `libvfio_user_upstream_tag` is the declared pin (`v0.8`),
-  `libvfio_user_tag` is what was actually built, and `libvfio_user_source` is
-  `rocjitsu-cmake` on a default build or the fork's repository URL on the
-  variant. On a default build the first two are equal.
+  *declares* (`libvfio_user_upstream_tag`, `5b9c722`) and the `sbates-fork`
+  variant builds something else (`libvfio_user_tag`); `libvfio_user_source` is
+  `rocjitsu-cmake` or the fork's URL. On a default build the first two agree.
 
 ## Local patches
 
-None. The tree is built unmodified.
+One, and only on the default target.
+`patches/0001-check-eventfd-read-write-returns.patch` replaces a
+`(void)::read` in `vmm/vfu/vfio_device_host.cpp` with `[[maybe_unused]]`. GCC
+will not accept the cast as acknowledgement of `warn_unused_result`, so the
+build fails under the `-Werror` rocjitsu's own `CMakeLists` sets — on a tree
+whose every upstream check is green, because nothing upstream compiles this
+file. Reported upstream; retires when taken. A sibling hunk for the matching
+`(void)::write` was dropped on 2026-12-04, upstream having fixed that one its
+own way with an `EINTR` retry loop.
 
-This image carried a five-patch series until 2026-09-18, without which the
-served device could not boot a guest (`Timeout waiting for VM flush ACK!`,
-then `ring sdma0.0 timeout`) let alone run a kernel needing private memory.
-All five are in `develop` now, by way of `bdc4aea25` and `d5927b503`: the GART
-root validator masks the PDE flag bits the driver sets, the GART translator
-passes out-of-aperture addresses through to VRAM, and the command processor has
-a dynamic-scratch request/reclaim state machine that is a strict superset of
-what the local patch did. `git log -- ubuntu-rocm-rocjitsu/patches/` has the
-series and the reasoning behind each one.
+On `sbates-fork` the patch is *skipped*, not applied — that branch is where the
+fix was written — so `local_patches` is `[]` and `patches_already_present`
+names it. The Dockerfile fails the build if a patch neither applies nor is
+already present, and check 5 greps the compiled source rather than counting
+patches, since zero applied is the right answer there. Carrying any patch also
+freezes `rocjitsu_commit`: a series applies against exactly one commit.
 
-Two consequences:
+A five-patch series was carried until 2026-09-18, without which the served
+device could not boot a guest (`Timeout waiting for VM flush ACK!`, then
+`ring sdma0.0 timeout`). All five are in `develop` now, via `bdc4aea25` and
+`d5927b503`; `git log -- ubuntu-rocm-rocjitsu/patches/` has the reasoning.
 
-- **The pin tracks the branch head again.** `scripts/version-scrub.sh` bumps
-  `rocjitsu_commit` on every `develop` bump. The freeze it applies while
-  `patches/` is non-empty is dormant, not deleted; re-adding a patch
-  re-engages it.
-- **A bump is still not free.** Nothing upstream tests this path: no CI
-  anywhere enables `ROCJITSU_ENABLE_VFIO`, and the only registered vfio tests
-  are the launcher against a fake server and a compile-time `#ifdef` check. A
-  refactor on `develop` can take those three behaviours away with every
-  upstream check green. The Dockerfile asserts each by name against the
-  checked-out source, so that failure lands in `docker build` rather than in a
-  guest that hangs.
+**A bump is still not free.** No CI anywhere enables `ROCJITSU_ENABLE_VFIO`;
+the only registered vfio tests are the launcher against a fake server and a
+compile-time `#ifdef` check. A refactor on `develop` can take the three
+behaviours that replaced that series away with every upstream check green, so
+check 5 below asserts each by name against the checked-out source — the failure
+then lands in `docker build` rather than in a guest that hangs.
 
 ### Build-time verification
 
@@ -99,8 +102,9 @@ is legible rather than as a hung guest:
 5. the three upstream behaviours listed above must be present in the source
    tree -- `kPageTableRootFlags` in `gpu_vm.cpp`,
    `RoutesAddressesOutsideTheGartApertureToVram` in `gpu_pci_device_test.cpp`,
-   `request_dynamic_scratch` in `command_processor.cpp` -- and
-   `local_patches` must be empty
+   `request_dynamic_scratch` in `command_processor.cpp` -- and both eventfd
+   call sites must consume their return value, in whichever form the pinned
+   tree spells it
 
 Check 5 greps source, which is crude, but these are behaviours with no runtime
 probe short of booting a guest. None of the five exercise what they do. See
@@ -376,20 +380,14 @@ this is the BAR window.
 
 The server is built with `RJ_LOG_GROUPS=OFF`. Group logging is compiled in,
 not switched on: `util/log.h` reads the cmake value into a `constexpr` bitmask
-and there is no environment variable to quieten it. Every covered event prints,
-through a shared mutex, for the life of the container -- so a group left on is
-a group that narrates every event it covers, at whatever rate a guest generates
-them.
+and there is no environment variable to quieten it, so a group left on narrates
+every event it covers -- through a shared mutex, at whatever rate a guest
+generates them -- for the life of the container.
 
-`CP` -- the command processor's doorbell, dispatch and completion path -- was
-on while the patch series was being proven out, and it is the group to turn
-back on when a dispatch is accepted but never completes. It is off by default
-because that volume is not worth paying for a server that is working. `VM` logs
-instruction execution and is not a thing to leave on in a server a guest is
-booting against at all.
-
-Warnings and errors are not part of this and print regardless, which is why the
-build-time `vfu: serving` probe still works with every group off.
+`CP` is the group to turn back on when a dispatch is accepted but never
+completes; `VM` logs instruction execution and is not a thing to leave on in a
+server a guest is booting against. Warnings and errors print regardless, which
+is why the build-time `vfu: serving` probe works with every group off.
 
 Change it with the `rocjitsu_log_groups` var in [`images.yml`](../images.yml),
 or `ROCM_ROCJITSU_LOG_GROUPS` in the environment: `OFF`, `ALL`, a
@@ -403,7 +401,8 @@ A green `docker build` proves the server compiles and serves, not that a guest
 can use it. The build-time checks are cheap and catch most regressions:
 
 ```bash
-# expect the pinned commit and an empty local_patches
+# expect the pinned commit, and the eventfd patch under local_patches
+# (default) or patches_already_present (sbates-fork)
 docker run --rm --entrypoint sh "$IMAGE" -c \
     'cat /usr/local/share/rocjitsu-build.json'
 # expect an 848-byte discovery table
@@ -443,60 +442,57 @@ now that the pin tracks a force-pushed branch:
 `rocjitsu_commit` in [`images.yml`](../images.yml), on `develop`. It followed
 `users/agutierr/gfx1250-vfio-compute-6` while the vfio-user compute path
 existed only there; that stack was squashed onto `develop` as `bdc4aea25` and
-`d5927b503` and the branch deleted, so the pin it used to carry is not an
-ancestor of anything that still exists.
+`d5927b503` and the branch deleted.
 
-The pin tracks the branch head: `scripts/version-scrub.sh` bumps `images.yml`
-and the Dockerfile `ARG` together. Nothing upstream exercises this path, so a
-scrubbed bump is not self-evidently safe -- re-prove it against a guest before
-a consumer takes it, per [Verifying an image](#verifying-an-image).
+The pin is deliberate, not the branch head: `scripts/version-scrub.sh` reports
+that `develop` has moved and leaves it alone, both because nothing upstream
+exercises this path and because `patches/` freezes it. Re-prove a bump against
+a guest before a consumer takes it, per
+[Verifying an image](#verifying-an-image).
 
 ## Variants
 
 | Variant | Repository suffix | What differs |
 | --- | --- | --- |
-| *(default)* | *(none)* | `develop`, with libvfio-user as upstream's own cmake pins it: `nutanix/libvfio-user` at `v0.8` |
-| `sbates-fork` | `-sbates-fork` | `users/stebates/rocjitsu-vfio-doorbell`, built against the `sbates130272` libvfio-user fork and **calling** the doorbell and `vfu_mmio_write` paths |
+| *(default)* | *(none)* | `develop`, with libvfio-user as upstream's own cmake pins it: `nutanix/libvfio-user` at `5b9c722` |
+| `sbates-fork` | `-sbates-fork` | `users/stebates/rocjitsu-vfio-doorbell-rebase`, built against the `sbates130272` libvfio-user fork and **calling** the doorbell and `vfu_mmio_write` paths |
 
 Unlike the other `sbates-fork` variants, this one cannot simply layer on a
 different base: rocjitsu's libvfio-user is pinned inside upstream ROCm's
 `emulation/rocjitsu/cmake/rj_libvfio_user.cmake`, not by anything this repo
 owns. So the Dockerfile clones the fork itself and redirects upstream's
 `FetchContent_Declare` with CMake's documented per-dependency escape hatch,
-`-DFETCHCONTENT_SOURCE_DIR_LIBVFIO-USER=…`. The rocm-systems tree is still built
-unmodified, so [Local patches](#local-patches) stays accurate and
-`local_patches` stays `[]`.
-
+`-DFETCHCONTENT_SOURCE_DIR_LIBVFIO-USER=…`, driven by
 `libvfio_user_override_repo` and `libvfio_user_override_commit` in
-[images.yml](../images.yml) are empty by default, and the override only engages
-when both are set. They are deliberately *not* the shared
-`libvfio_user_repo`/`libvfio_user_commit`, which always hold a real upstream SHA
-and would therefore repoint every default build.
+[images.yml](../images.yml) — empty by default, engaged only when both are set,
+and deliberately *not* the shared `libvfio_user_repo`/`libvfio_user_commit`,
+which hold a real upstream SHA and would repoint every default build.
 
 This is a short forward step on the tree rocjitsu already pins rather than a
-cross-tree swap, which is what makes it buildable: `v0.8` is commit `37491ed`,
-the fork's base is five commits later, and the fork adds two more. The only
-public-header change is additive, so every `vfu_*` symbol rocjitsu's
-`vfio_device_host.cpp` uses is declared identically in both — and `lib/`'s
-source list is unchanged, which matters because `rj_libvfio_user.cmake`
-hand-lists those files.
+cross-tree swap, which is what makes it buildable: upstream declares `5b9c722`
+(libvfio-user #885) and the fork is `9d0916c` (#928) plus four commits. The
+only public-header change is additive — 54 lines in `include/libvfio-user.h`
+and 21 in `include/vfio-user.h`, none removed — so every `vfu_*` symbol
+rocjitsu's `vfio_device_host.cpp` uses is declared identically in both, and
+`lib/`'s source list is unchanged, which `rj_libvfio_user.cmake` needs because
+it hand-lists those files.
 
 Unlike the ernic and SPDK variants, this one does not merely make the API
-reachable — it pins a rocjitsu that uses it. On
-`users/stebates/rocjitsu-vfio-doorbell`, `vfio_device_host.cpp` calls
+reachable — it pins a rocjitsu that uses it: `vfio_device_host.cpp` calls
 `vfu_setup_host_doorbell_cb()` once and `vfu_mmio_write()` three times, making
 this the one image where the doorbell path is actually exercised. That branch
 also points its own `rj_libvfio_user.cmake` at the fork, at the same SHA, so
-the `FETCHCONTENT_SOURCE_DIR` override is belt-and-braces here rather than the
-mechanism. It is kept because it pins the library from this repo even if the
-branch's cmake drifts, and because it is what the build-time assert checks — a
-misspelled or ignored variable would otherwise fall back to `v0.8` and produce
-a green build of the wrong library.
+the `FETCHCONTENT_SOURCE_DIR` override is belt-and-braces rather than the
+mechanism — kept because it pins the library from this repo if the branch's
+cmake drifts, and because a misspelled or ignored variable would otherwise fall
+back to upstream's pin and produce a green build of the wrong library.
 
-The branch is **diverged from `develop`, not ahead**: three commits on, fifteen
-behind the commit the default target carries. The variant is therefore older
-than the default in everything except the doorbell work, and the two are not
-comparable builds. Repin it to a rebase, or to `develop`, once the work lands.
+The branch is **ahead of `develop`, not diverged**, as of 2026-12-04: the
+doorbell work and a cmake commit, on top of the very `develop` SHA the default
+target carries. So the two are comparable builds, which is what makes a
+difference between them readable as a doorbell effect. Before the rebase the
+branch sat eleven hundred commits behind and they were not; watch for that
+recurring after the next default bump.
 
 ## Tags
 
