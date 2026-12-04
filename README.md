@@ -200,8 +200,9 @@ vfio-user probe is.
 The VMM must share guest RAM through an mmap-able descriptor or the device
 cannot reach it. With QEMU that means a `memory-backend-memfd` with `share=on`
 plus `-machine memory-backend=mem`; `ubuntu-qemu-libvfio-user`'s entrypoint sets
-this up automatically when `VFIO_USER_SOCKET` is set. `compose/docker-compose.yml`
-wires the two together over the shared `vfio-sockets` volume.
+this up automatically when `VFIO_USER_SOCKET` is set. `compose/fleet.xml`
+describes the stack that wires the two together, and qemu-tool renders it into
+a compose file with the shared `vfio-sockets` volume.
 
 ## Which images CI rebuilds
 
@@ -301,8 +302,8 @@ batesste-ci-images/
 │   └── README.md
 ├── common/                    # Shared build-context assets
 │   └── amd-root-ca.crt
-├── compose/                   # Docker Compose stacks
-│   └── docker-compose.yml
+├── compose/                   # The vfio-user smoke stack, as fleet XML
+│   └── fleet.xml
 ├── scripts/                   # Repository maintenance scripts
 │   └── check-readme-structure.sh
 ├── systemd/                   # Systemd service files
@@ -1243,25 +1244,30 @@ CLI. It is published as a bare ORAS artifact, not a container image:
     docker.io/sbates130272/qemu-tool-rocm-golden
 
 The build this repository tests against is `guest_qcow2` in `images.yml`. The
-compose smoke test in the Dockerfile Test workflow pulls it and boots it behind
-the freshly built `ubuntu-qemu-libvfio-user` and `ubuntu-rocm-rocjitsu`
-containers.
+compose smoke test in the Dockerfile Test workflow boots it behind the freshly
+built `ubuntu-qemu-libvfio-user`, `ubuntu-rocm-ernic` and
+`ubuntu-rocm-rocjitsu` containers.
 
-Pulling it needs `oras` and `zstd`, and no container runtime. The disk is one
-zstd layer; `vm-info.json` and the guest's SSH keypair ride in a referrer:
+To boot the same stack by hand, give qemu-tool the same fleet the workflow
+does. `compose/fleet.xml` names the containers and their counts but not the
+guest, so pass that from the pin; qemu-tool pulls it:
 
 ```bash
+uv tool install qemu-tool
 ref=$(./ci-images-tool.py config ubuntu-qemu-libvfio-user --get guest_qcow2)
-oras pull "$ref" -o compose/vm
-zstd -d --rm compose/vm/*.qcow2.zst
-oras pull "$(oras discover "$ref" --format json \
-  | jq -r '.referrers[0].reference')" -o compose/vm
-chmod 600 compose/vm/id_rsa
-docker compose -f compose/docker-compose.yml up -d
-ssh -p 2222 -i compose/vm/id_rsa ubuntu@localhost
+qemu-tool quick-start up --xml compose/fleet.xml --fleet "backing-ref=${ref}"
 ```
 
-`qemu-tool gen-vm --backing-image <ref>` does both pulls itself.
+This is the file the Dockerfile Test workflow passes to
+[`qemu-tool-action`](https://github.com/sbates130272/qemu-tool-action), so a
+stack booted here is the one CI proves. It replaced a hand-written
+`compose/docker-compose.yml`, which CI stopped exercising when the workflow
+moved to the action and which could then rot unnoticed.
+
+The guest is an ORAS artifact rather than an image: the disk is one zstd
+layer, and `vm-info.json` and the SSH keypair ride in a referrer. To pull it
+without booting anything, which needs `oras` and `zstd` and no container
+runtime, `qemu-tool gen-vm --backing-image <ref>` does both pulls itself.
 
 The guest's ernic and SDXI drivers are built from pinned commits, and they have
 to agree with the server images published from here: a guest ahead of its

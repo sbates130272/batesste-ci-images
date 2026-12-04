@@ -83,6 +83,7 @@ jobs:
       derived: ${{ steps.find-images.outputs.derived }}
       derived_bases: ${{ steps.find-images.outputs.derived_bases }}
       guest_qcow2: ${{ steps.find-images.outputs.guest_qcow2 }}
+      qemu_minimal_commit: ${{ steps.find-images.outputs.qemu_minimal_commit }}
     steps:
       # Full history: the changed-path diff below needs the merge base, and a
       # shallow clone does not have one.
@@ -156,6 +157,14 @@ jobs:
           # job that has the tool installed.
           echo "guest_qcow2=$(./ci-images-tool.py config \
             ubuntu-qemu-libvfio-user --get guest_qcow2)" >> $GITHUB_OUTPUT
+          # The qemu-tool the compose job's action installs on the runner.
+          # Read from the same pin that puts qemu-tool inside
+          # ubuntu-qemu-libvfio-user, so the CLI driving the stack and the one
+          # baked into the image under test are the same build. It also means
+          # the 2.x/3.x question is answered by images.yml rather than by the
+          # action's default version specifier, which floats (>=2.1,<4).
+          echo "qemu_minimal_commit=$(./ci-images-tool.py config \
+            ubuntu-qemu-libvfio-user --get qemu_minimal_commit)" >> $GITHUB_OUTPUT
           echo "$DERIVED" | jq .
           # Which matrix images build-derived needs to resolve from GHCR. Derived
           # from the catalogue rather than named here, so adding a derived entry
@@ -1145,6 +1154,15 @@ jobs:
     needs: [discover-images, build-bases, build, build-derived]
     # The three containers come from the matrix tier; the guest is pulled, not
     # built -- qemu-minimal publishes it and images.yml pins it as guest_qcow2.
+    #
+    # The stack itself is qemu-tool's, generated and driven by
+    # sbates130272/qemu-tool-action, rather than compose/docker-compose.yml
+    # and the wait loops this job used to hand-roll. One consequence worth
+    # being explicit about: compose/docker-compose.yml is no longer exercised
+    # by CI. It is still the documented way to run this stack by hand, and it
+    # deliberately differs from qemu-tool's stacks (no pinned uid,
+    # DAC_OVERRIDE on qemu alone), so it is now a file that can rot without a
+    # red check. Run it by hand after changing it.
     # The three `contains` checks make this conditional on the right images
     # having been built; with path filtering they also do the work of skipping
     # the job on a branch that rebuilt none of them. The
@@ -1198,7 +1216,7 @@ jobs:
             | docker load
           zstd -dc ubuntu-rocm-rocjitsu.tar.zst \
             | docker load
-          # The guest pulled below is about 2 GB compressed and 8.5 GB on
+          # The guest the action pulls is about 2 GB compressed and 8.5 GB on
           # disk, on a runner this job never frees space on.
           rm -f ./*.tar.zst
           docker tag \
@@ -1211,179 +1229,111 @@ jobs:
             batesste-ci-images-ubuntu-rocm-rocjitsu:test \
             batesste-ci-images-ubuntu-rocm-rocjitsu:latest
 
-      - name: Install oras
-        uses: oras-project/setup-oras@v2
-
-      # The qemu service carries no guest of its own; compose/docker-compose.yml
-      # bind-mounts ./vm over /output, so the stack cannot boot without this.
+      # The stack is generated and driven by qemu-tool-action rather than by
+      # compose/docker-compose.yml and the hand-written wait loops this job
+      # used to carry. The action installs qemu-tool, generates the fleet,
+      # pulls the guest named by <backing-ref>, boots, waits for SSH, runs the
+      # script below, then collects logs and tears the stack down in its post
+      # step.
       #
-      # Two pulls. The disk is the artifact itself, one zstd layer; vm-info.json
-      # and the keypair ride in a referrer, so a consumer can read how to reach
-      # a guest without pulling it. The `// .manifests` is for an oras older
-      # than the one installed above, which names the list differently.
-      - name: Pull the guest qcow2
+      # The fleet is compose/fleet.xml, the same file the README's hand-run
+      # recipe uses, so the stack a person boots is the one this job proves.
+      # It names the containers, their counts and the :latest tags retagged
+      # above from this run's artifacts.
+      #
+      # It does NOT bring its own images here, and that is the whole reason
+      # this job exists: a converted job that pulled published images would
+      # test the last release rather than the PR. The assertion after this
+      # step is what proves it did not, because nothing in the action
+      # guarantees it.
+      #
+      # backing-ref is the only element supplied here rather than in the file.
+      # The guest is pinned in images.yml as guest_qcow2, and the action
+      # layers `fleet` lines over `xml`, so this is the one value that has to
+      # win over the file. The oras pull this job used to do by hand is the
+      # action's job now.
+      #
+      # qemu-tool-ref rather than qemu-tool-version: see the discover-images
+      # note. Pinning the ref also pins the fleet XML dialect, which matters
+      # because qemu-tool 3.x refuses ten elements 2.x accepted.
+      #
+      # The action is pinned to an exact release, as the other third-party
+      # actions here are. v2.2.0 moved the qemu-tool-version default from
+      # >=2.1,<3 to >=2.1,<4; qemu-tool-ref makes that moot for this job, but
+      # a floating @v2 would still let a future release change behaviour
+      # under a green check.
+      - name: Boot the fleet and check the guest sees its devices
+        uses: sbates130272/qemu-tool-action@v2.2.0
+        with:
+          operation: up
+          qemu-tool-ref: ${{ needs.discover-images.outputs.qemu_minimal_commit }}
+          wait-for: ssh
+          xml: compose/fleet.xml
+          fleet: |
+            backing-ref: ${{ needs.discover-images.outputs.guest_qcow2 }}
+          # 1002:75c1 is the gfx1250 rocjitsu serves. Asserting on the guest's
+          # PCI bus is what distinguishes "QEMU started" from "QEMU started
+          # with the device attached": this job went green for weeks on a
+          # stack whose vfio-user device line QEMU rejected outright, because
+          # nothing downstream looked at the guest.
+          run: |
+            set -eux
+            lspci -nn
+            lspci -nn | grep -q "1002:75c1"
+
+      # The assertion the conversion to qemu-tool-action turns on, and the
+      # reason that conversion is safe at all.
+      #
+      # This job's value is that it tests the images *this run* built. The
+      # action has no input for "use the local daemon's copy": the fleet XML
+      # above names tags, and whether the generated stack runs the local
+      # image or pulls a published one with the same name is a property of
+      # qemu-tool's compose generation, not something the action promises. If
+      # it ever pulls, every check in this job would still pass -- against the
+      # last release -- and nothing would say so.
+      #
+      # So compare image IDs, not tags. The three images loaded from artifacts
+      # above have IDs nothing in a registry shares; if a container is running
+      # anything else, the ID will not match and this fails loudly rather than
+      # going quietly green on the wrong build.
+      #
+      # Runs before the action's post step, which is what tears the stack
+      # down, so the containers are still up here.
+      - name: Verify the fleet ran this run's images
         env:
-          GUEST_QCOW2: ${{ needs.discover-images.outputs.guest_qcow2 }}
+          STACK: ci
         run: |
           set -euo pipefail
-          [ -n "$GUEST_QCOW2" ] || { echo "::error::no guest_qcow2 in images.yml"; exit 1; }
-          mkdir -p compose/vm
-          oras pull "$GUEST_QCOW2" -o compose/vm
-          zstd -d --rm compose/vm/*.qcow2.zst
-          info=$(oras discover "$GUEST_QCOW2" --format json | jq -r '
-            [(.referrers // .manifests // [])[]
-             | select(.artifactType == "application/vnd.batesste.vm-info.v1")
-             | .reference] | first // empty')
-          [ -n "$info" ] || { echo "::error::$GUEST_QCOW2 has no vm-info referrer"; exit 1; }
-          oras pull "$info" -o compose/vm
-          ls -l compose/vm
-          VM_NAME=$(jq -r .vm_name compose/vm/vm-info.json)
-          test -s "compose/vm/${VM_NAME}.qcow2"
-          echo "VM_NAME=${VM_NAME}" >> "$GITHUB_ENV"
-
-      - name: Start compose stack
-        run: |
-          docker compose \
-            -f compose/docker-compose.yml \
-            up -d
+          running=$(docker ps --filter "label=com.docker.compose.project=${STACK}" \
+            --format '{{.Image}} {{.ID}}')
+          echo "--- containers in stack ${STACK} ---"
+          echo "${running:-<none>}"
+          [ -n "$running" ] || {
+            echo "::error::no containers found for compose project ${STACK};" \
+                 "stack-name may have changed in qemu-tool-action"
+            exit 1
+          }
+          fail=0
+          for img in ubuntu-qemu-libvfio-user ubuntu-rocm-ernic ubuntu-rocm-rocjitsu; do
+            want=$(docker image inspect "batesste-ci-images-${img}:latest" \
+              --format '{{.Id}}' 2>/dev/null || true)
+            [ -n "$want" ] || { echo "::error::${img}:latest not loaded"; fail=1; continue; }
+            if docker ps --filter "label=com.docker.compose.project=${STACK}" -q \
+                 | xargs -r docker inspect --format '{{.Image}}' \
+                 | grep -qx "$want"; then
+              echo "OK ${img} -> ${want}"
+            else
+              echo "::error::no container in the fleet is running" \
+                   "batesste-ci-images-${img}:latest (${want}); the stack" \
+                   "pulled a published image instead of this run's build"
+              fail=1
+            fi
+          done
+          exit "$fail"
 
       # The bind mount is the only thing that puts a guest in front of QEMU
       # now, so assert entrypoint.sh actually found one -- a VM_NAME that does
       # not match the disk would otherwise just show up as a dead service.
-      - name: Verify qemu found the mounted guest
-        run: |
-          for i in $(seq 1 30); do
-            if docker compose -f compose/docker-compose.yml logs qemu \
-              | grep -q "VM image found at /output/"; then
-              echo "qemu picked up the mounted guest after ~${i}s"
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "::error::qemu never reported a VM image under /output"
-          docker compose -f compose/docker-compose.yml logs qemu
-          exit 1
-
-      # "VM image found" only proves entrypoint.sh got as far as the qcow2. It
-      # says nothing about whether QEMU survived its own command line -- and it
-      # did not, from 7f1eea1 until the commit that added this step. The
-      # vfio-user device was attached as "socket.type=unix,socket.path=...",
-      # which no QEMU in this image accepts, so qemu-system died on every run
-      # with "Property 'vfio-user-pci.socket.type' not found" and this job went
-      # green anyway: nothing downstream of that echo looked at the guest, and
-      # the two socket checks below are against the server containers, which
-      # are perfectly healthy whether or not anything ever connects to them.
-      #
-      # SSH is the assertion because it is end to end -- it cannot pass unless
-      # QEMU lives, the guest boots and its network is up -- and lspci is what
-      # proves the vfio-user attach itself worked rather than QEMU having
-      # quietly started without the device.
-      - name: Verify the guest boots and sees the vfio-user device
-        run: |
-          chmod 600 compose/vm/id_rsa
-          user=$(jq -r .username compose/vm/vm-info.json)
-          ssh_opts="-p 2222 -i compose/vm/id_rsa
-            -o StrictHostKeyChecking=no
-            -o UserKnownHostsFile=/dev/null
-            -o ConnectTimeout=5
-            -o LogLevel=ERROR"
-          # 120 tries, not the 60 the plain cloud-image guest had: this stack
-          # passes no /dev/kvm, so the guest boots under emulation, and the
-          # golden guest brings up more than a bare cloud image did.
-          # shellcheck disable=SC2086
-          for i in $(seq 1 120); do
-            if ssh ${ssh_opts} "${user}@localhost" true 2>/dev/null; then
-              echo "guest answered SSH after ~$((i * 5))s"
-              break
-            fi
-            if [ "$i" -eq 120 ]; then
-              echo "::error::guest never answered SSH on port 2222"
-              docker compose -f compose/docker-compose.yml logs qemu
-              exit 1
-            fi
-            sleep 5
-          done
-          # 1002:75c1 is the gfx1250 device rocjitsu serves; the compose stack
-          # attaches that one socket, so its absence means the attach failed.
-          # shellcheck disable=SC2086
-          if ! ssh ${ssh_opts} "${user}@localhost" lspci -nn | tee /dev/stderr \
-            | grep -q "1002:75c1"; then
-            echo "::error::guest booted but the rocjitsu device is not on its PCI bus"
-            docker compose -f compose/docker-compose.yml logs qemu
-            exit 1
-          fi
-          echo "guest sees the rocjitsu vfio-user device"
-
-      - name: Wait for rocm-ernic to start
-        run: |
-          for i in $(seq 1 30); do
-            if docker compose \
-              -f compose/docker-compose.yml \
-              ps rocm-ernic \
-              | grep -q "Up\|running"; then
-              echo "rocm-ernic running after ~${i}s"
-              break
-            fi
-            if [ "$i" -eq 30 ]; then
-              echo "ERROR: rocm-ernic not running"
-              docker compose \
-                -f compose/docker-compose.yml \
-                logs rocm-ernic
-              exit 1
-            fi
-            sleep 1
-          done
-
-      - name: Verify rocm-ernic socket is present
-        run: |
-          docker compose \
-            -f compose/docker-compose.yml \
-            exec rocm-ernic \
-            test -S \
-            /tmp/vfio-sockets/rocm-ernic.sock
-
-      - name: Wait for rocm-rocjitsu to start
-        run: |
-          for i in $(seq 1 30); do
-            if docker compose \
-              -f compose/docker-compose.yml \
-              ps rocm-rocjitsu \
-              | grep -q "Up\|running"; then
-              echo "rocm-rocjitsu running after ~${i}s"
-              break
-            fi
-            if [ "$i" -eq 30 ]; then
-              echo "ERROR: rocm-rocjitsu not running"
-              docker compose \
-                -f compose/docker-compose.yml \
-                logs rocm-rocjitsu
-              exit 1
-            fi
-            sleep 1
-          done
-
-      - name: Verify rocjitsu socket is present
-        run: |
-          docker compose \
-            -f compose/docker-compose.yml \
-            exec rocm-rocjitsu \
-            test -S \
-            /tmp/vfio-sockets/rocjitsu.sock
-
-      - name: Show compose logs
-        if: always()
-        run: |
-          docker compose \
-            -f compose/docker-compose.yml \
-            logs
-
-      - name: Teardown
-        if: always()
-        run: |
-          docker compose \
-            -f compose/docker-compose.yml \
-            down -v
-
   publish-build-status:
     name: Publish Build Status
     runs-on: ubuntu-26.04
