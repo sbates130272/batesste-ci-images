@@ -45,4 +45,19 @@
   <rocjitsu-per-vm>1</rocjitsu-per-vm>
   <vm-nvme>0</vm-nvme>
   <sdxi-per-vm>0</sdxi-per-vm>
+
+  <!--
+    Required by the rocjitsu image, not tuning. It is built with
+    rocjitsu_vram_aperture: max (images.yml), which advertises a 256 GiB BAR0.
+    A guest left at the defaults, 40 physical address bits and q35's 32 GiB
+    64-bit hole, cannot place that BAR: BAR0 and BAR2 both go unassigned and
+    the GPU has no VRAM window. 41 and 512G is the smallest pair measured to
+    work; see the table in ubuntu-rocm-rocjitsu/README.md.
+
+    The first version of this file left both out, because the compose file it
+    replaced did too. That one got away with it only because nothing loaded
+    amdgpu; qemu-tool-action does.
+  -->
+  <vm-cpu-phys-bits>41</vm-cpu-phys-bits>
+  <vm-pci-hole64-size>512G</vm-pci-hole64-size>
 </fleet>
