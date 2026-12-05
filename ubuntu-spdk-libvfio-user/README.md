@@ -471,7 +471,7 @@ libvfio-user is not pinned here — it comes from SPDK's submodule, as above.
 | Variant | Repository suffix | What differs |
 | --- | --- | --- |
 | *(default)* | *(none)* | libvfio-user from SPDK's own submodule, at whatever `spdk_commit` pins |
-| `sbates-fork` | `-sbates-fork` | The submodule checked out at the `sbates130272` fork's `feat/host-doorbell-fd` instead |
+| `sbates-fork` | `-sbates-fork` | The submodule checked out at the `sbates130272` fork's `host-doorbell-fd-rebase` instead |
 
 This is the one place the decoupling described at the top of this file is
 set aside, and only when asked for: `libvfio_user_override_repo` and

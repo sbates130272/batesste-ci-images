@@ -72,7 +72,7 @@ different tree without touching the Dockerfile.
 | Variant | Repository suffix | What differs |
 | --- | --- | --- |
 | *(default)* | *(none)* | Upstream libvfio-user from `qemu-project`, at the pinned commit |
-| `sbates-fork` | `-sbates-fork` | The `sbates130272` fork's `feat/host-doorbell-fd`, adding `VFIO_USER_HOST_DOORBELL_FD` (opcode 19), `vfu_setup_host_doorbell_cb()` and `vfu_mmio_write()` |
+| `sbates-fork` | `-sbates-fork` | The `sbates130272` fork's `host-doorbell-fd-rebase`, adding `VFIO_USER_HOST_DOORBELL_FD` (opcode 19), `vfu_setup_host_doorbell_cb()` and `vfu_mmio_write()` |
 
 The fork branch is rebased onto the commit `libvfio_user_commit` names, so the
 variant is that tree plus the doorbell series rather than a divergent one. It
