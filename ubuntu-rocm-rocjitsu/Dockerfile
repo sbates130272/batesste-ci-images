@@ -61,16 +61,20 @@ ARG ROCJITSU_VRAM_APERTURE_BYTES=keep
 # FETCHCONTENT_SOURCE_DIR_LIBVFIO-USER below, CMake's own escape hatch, rather
 # than by patching the cmake that declares the pin.
 #
-# Note that since upstream 1fb2065f3, rj_libvfio_user.cmake `git apply`s a
-# one-hunk fix of its own into whatever tree FetchContent hands it
+# rj_libvfio_user.cmake used to `git apply` a one-hunk fix of its own into
+# whatever tree FetchContent handed it
 # (patches/libvfio-user/0001-preserve-small-64-bit-bar-upper-address.patch,
-# which stops a sub-4GiB 64-bit BAR having its upper address masked to zero).
-# It FATAL_ERRORs if the patch neither applies nor reverse-applies, so the tree
-# named here has to be close enough to v0.8 for it to land. The fork at
-# 3719c3a is: get_bar_eff_size() there is byte-identical to v0.8, so the patch
-# applies cleanly. That also means /build/libvfio-user must be a real git
-# repository, which is why it is `git init`ed below rather than fetched as a
-# tarball -- `git apply` has nowhere to run otherwise.
+# which stops a sub-4GiB 64-bit BAR having its upper address masked to zero),
+# and FATAL_ERRORed if it neither applied nor reverse-applied -- so the tree
+# named here had to stay close enough to v0.8 for it to land. That constraint
+# is gone as of the pinned rocjitsu commit: upstream took the fix as #885,
+# moved its declared pin from v0.8 (37491ed) to 5b9c722, and deleted the patch
+# and the apply machinery with it. There is nothing left to land, on either
+# path.
+#
+# /build/libvfio-user is still `git init`ed below rather than fetched as a
+# tarball. Not for the patch any more -- for the fetch: a bare SHA can only be
+# asked for over the git protocol, and the override is always a SHA.
 ARG LIBVFIO_USER_REPO=
 ARG LIBVFIO_USER_COMMIT=
 
@@ -101,7 +105,9 @@ RUN git init /build/rocm-systems && \
 # states its own case in its header; today there is one, and it is what lets
 # develop compile at all here: ROCm/rocm-systems#13852 brought two call sites
 # that discard ::read/::write results with a cast to void, which GCC rejects
-# under the -Werror rocjitsu's own CMakeLists sets. See the patch.
+# under the -Werror rocjitsu's own CMakeLists sets. Upstream has since taken
+# the write half in a form of its own, so the patch is down to the read. See
+# the patch.
 #
 # This directory was empty between 8245ae9 and now. The note that stood here
 # said "if a future head regresses, re-add the series and a pin freeze
@@ -161,14 +167,22 @@ RUN set -eu; \
 
 # _Static_assert is a C11 keyword with no C++ spelling, and libvfio-user v0.8's
 # pci_caps/{common,msix}.h use it; rocjitsu includes those from C++ in
-# lib/rocjitsu/src/rocjitsu/vmm/vfu/vfio_device_host.cpp, so the VFIO build does
-# not compile without this define. It is load-bearing for the default build and
-# inert for the -sbates-fork variant: upstream 8039244 added include/compiler.h
-# and replaced those assertions with VFU_STATIC_ASSERT, which already spells
-# itself static_assert under __cplusplus. Inert rather than removable, because
-# the flag is shared by both and the default still needs it. It reaches only
-# CMAKE_CXX_FLAGS, never the C compile of lib/*.c, so it cannot collide with
-# glibc's own static_assert macro either way.
+# lib/rocjitsu/src/rocjitsu/vmm/vfu/vfio_device_host.cpp, so the VFIO build did
+# not compile without this define. It was load-bearing for the default build
+# and inert for the -sbates-fork variant: upstream 803924 added
+# include/compiler.h and replaced those assertions with VFU_STATIC_ASSERT,
+# which already spells itself static_assert under __cplusplus.
+#
+# It is inert on *both* paths now, and kept rather than dropped. 803924 is an
+# ancestor of 5b9c722, which is what upstream's cmake declares at the pinned
+# rocjitsu commit, so neither header says _Static_assert any more. What makes
+# it worth keeping anyway is that this is the one flag whose necessity is
+# decided by a tree this repo does not pin: the default build takes whatever
+# rj_libvfio_user.cmake names, and that moved from v0.8 to 5b9c722 under us in
+# this very bump. It reaches only CMAKE_CXX_FLAGS, never the C compile of
+# lib/*.c, so it cannot collide with glibc's own static_assert macro, and a
+# define nothing expands costs nothing. Drop it when the default stops
+# fetching its libvfio-user from a pin somebody else moves.
 #
 # There used to be a -Wno-error=free-nonheap-object here, for upstream's fuzz
 # targets rather than for ours. At 73c3cf3, GCC 14 raised a false positive
@@ -568,11 +582,23 @@ RUN set -eux; \
 #
 # Reaching for the identifier rather than the whole line: the point is that
 # the return value is consumed, not how the surrounding call is spelled.
+#
+# Which is why the two eventfd sites are now asserted in two different forms.
+# The write in vfio_target_grants.cpp is checked for upstream's EINTR retry
+# loop and the read in vfio_device_host.cpp for our [[maybe_unused]], because
+# that is what each tree actually does -- upstream took the write half and
+# spelled it its own way, patches/ still carries the read half. Both assertions
+# say the same thing about behaviour; only the spelling differs. If upstream
+# takes the read half too, this becomes a second EINTR-loop grep and the patch
+# retires. The negative greps below are the ones that matter either way: they
+# fail on a tree that has regressed to a bare cast, whatever the positive form
+# of the day is.
 RUN set -eux; \
     src=/build/rocm-systems/emulation/rocjitsu; \
     vm=${src}/lib/rocjitsu/src/rocjitsu/vm/amdgpu; \
     vfu=${src}/lib/rocjitsu/src/rocjitsu/vmm/vfu; \
-    grep -q 'maybe_unused.*ssize_t.*::write' "${vfu}/vfio_target_grants.cpp"; \
+    grep -qE '::write\(.*\) < 0 && errno == EINTR' \
+        "${vfu}/vfio_target_grants.cpp"; \
     grep -q 'maybe_unused.*ssize_t.*::read' "${vfu}/vfio_device_host.cpp"; \
     ! grep -q '(void)::write' "${vfu}/vfio_target_grants.cpp"; \
     ! grep -q '(void)::read' "${vfu}/vfio_device_host.cpp"; \
