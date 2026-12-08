@@ -468,45 +468,25 @@ libvfio-user is not pinned here — it comes from SPDK's submodule, as above.
 
 ## Variants
 
-| Variant | Repository suffix | What differs |
-| --- | --- | --- |
-| *(default)* | *(none)* | libvfio-user from SPDK's own submodule, at whatever `spdk_commit` pins |
-| `sbates-fork` | `-sbates-fork` | The submodule checked out at the `sbates130272` fork's `host-doorbell-fd-rebase` instead |
+None. libvfio-user comes from SPDK's own submodule, at whatever `spdk_commit`
+pins.
 
-This is the one place the decoupling described at the top of this file is
-set aside, and only when asked for: `libvfio_user_override_repo` and
+The decoupling described at the top of this file can still be set aside, and
+only when asked for: `libvfio_user_override_repo` and
 `libvfio_user_override_commit` are empty by default, and the Dockerfile
 re-checks-out the submodule only when both are set. They are deliberately
 *not* the shared `libvfio_user_repo`/`libvfio_user_commit`, which always hold a
 real upstream SHA and would therefore override the submodule on every build.
-
-It is a forward move on the submodule's own tree rather than a cross-tree swap:
-the submodule is plain `nutanix/libvfio-user`, pinned at `37491ed9` on upstream
-SPDK master, and the fork branch is 8 commits further along the same master (and
-0 behind it), plus the doorbell series. That is still a different libvfio-user
-than SPDK pins, so this variant is allowed to fail on its own without taking the
-default with it. Re-check that "8 ahead, 0 behind" whenever `spdk_commit` moves
-far, because the submodule moves with it.
-
-This used to need a patch as well, and no longer does. `vfu_setup_device_dma()`
-gained a `max_regions` parameter that SPDK's two call sites did not pass, so
-the variant carried `vfu-max-dma-regions.patch` to supply it. Upstream passes
-it itself now (`NVMF_VFIO_USER_MAX_DMA_REGIONS` and `VFU_TGT_MAX_DMA_REGIONS`,
-both 64), so the patch is gone; raising the limit is an edit to those defines.
-
-With the override, SPDK's vfio-user target can call `vfu_setup_host_doorbell_cb()` and
-ring a host MMIO doorbell with one `eventfd_write()` rather than sending a
-`REGION_WRITE` per doorbell — a change in SPDK's target, which this variant
-only makes possible.
-
 `/usr/local/share/spdk-build.json` records which tree was used:
-`libvfio_user_source` is `spdk-submodule` on the default and the fork's repo
-URL on the variant.
+`libvfio_user_source` is `spdk-submodule` unless the override is set.
+
+Nothing sets the override today. An `sbates-fork` variant did, pointing the
+submodule at a libvfio-user fork with the host MMIO doorbell fd protocol; it
+was removed on 2026-12-08 with that fork. Its published tags remain on Docker
+Hub; nothing builds new ones.
 
 ## Tags
 
-The tag variant is the abbreviated SPDK commit, for example `spdk.ba68c8a`.
-The `sbates-fork` variant appends the libvfio-user commit —
-`spdk.ba68c8a-vfu.3719c3a` — because the submodule SHA is not knowable until
-build time, so the default tag cannot name it and the two would otherwise
-collide. See the repository [README](../README.md) for the full tag scheme.
+The tag variant is the abbreviated SPDK commit, for example `spdk.5e718ba`. The
+libvfio-user commit is not in it: the submodule SHA is not knowable until build
+time. See the repository [README](../README.md) for the full tag scheme.
