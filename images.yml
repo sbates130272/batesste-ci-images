@@ -639,8 +639,16 @@ images:
       # two vfu headers, bus_plan.h and vfio_target_grants.h, but only in doc
       # comments; the probe's guard reads the server's log, so it still cannot
       # false-positive.
+      #
+      # Moved again the same day, e1c8690 -> 899a53d, 139 commits and nothing
+      # behind. Not for anything in those commits: 899a53d is the develop SHA
+      # the sbates-fork variant's new branch was cut from, and pinning the
+      # default to it makes the two images differ by exactly that branch's two
+      # commits. Keep them together -- a default bump that leaves the variant
+      # behind, or the reverse, gives that up. ROCM_SDK_VERSION and the three
+      # behaviour markers are unchanged at 899a53d.
       rocjitsu_commit:
-        value: e1c8690c2790389390022f4973748e54890ae8a9
+        value: 899a53deba4b1e5fd8cc07e19d4e44eef24c6cdf
         env: ROCM_ROCJITSU_COMMIT
       # The ROCm SDK whose amdclang++ compiles rocjitsu. Not a free choice: it
       # is ROCM_SDK_VERSION from upstream's
@@ -794,7 +802,7 @@ images:
       #
       # Unlike the ernic and spdk variants, this one is not just "the same
       # source against a newer library": it pins a different rocjitsu as well.
-      # users/stebates/rocjitsu-vfio-doorbell-rebase is the first consumer of
+      # users/stebates/rocjitsu-vfio-mmio-write is the first consumer of
       # the protocol anywhere -- vfio_device_host.cpp calls
       # vfu_setup_host_doorbell_cb() once and vfu_mmio_write() three times --
       # so this is the image where the doorbell path is actually exercised
@@ -812,36 +820,39 @@ images:
       # this variant is back to the doorbell commit alone.
       #
       # What remains true, and is the only reason to keep it:
-      # users/stebates/rocjitsu-vfio-doorbell-rebase is still the first and
+      # users/stebates/rocjitsu-vfio-mmio-write is still the first and
       # only consumer of VFIO_USER_HOST_DOORBELL_FD anywhere, and upstream's
       # VFIO lanes build against its own libvfio-user pin, not this fork.
       #
-      # The 2026-12-04 rebase put the branch two commits on top of the develop
-      # SHA the default then pinned, 9e3c07b -- the doorbell work, and a cmake
-      # commit naming the libvfio-user fork -- so that a difference between
-      # this image and the default read as a doorbell effect. The default moved
-      # to e1c8690 on 2026-12-08 and this did not, so the branch is 141 commits
-      # behind it again and the two are not strictly comparable until it is
-      # rebased. Same compiler on both, at least: the variant inherits
-      # amdclang++ and the SDK pin. Watch the branch: a force-push there
-      # strands this pin the way it stranded the c46f6fce937 SHA an earlier
-      # note recommended.
+      # Moved 2026-12-08, 91d84a7 -> bfdc95a, onto a new branch rather than a
+      # force-push of the old one: users/stebates/rocjitsu-vfio-mmio-write is
+      # develop at 899a53d plus the same two commits cherry-picked, with no
+      # conflicts -- the doorbell work, and a cmake commit naming the
+      # libvfio-user fork. users/stebates/rocjitsu-vfio-doorbell-rebase is
+      # left where it was, so the 91d84a7 this pinned still resolves.
+      #
+      # 899a53d is also what the default pins, moved there in the same commit
+      # for this reason: the two images differ by exactly these two commits,
+      # so a difference between them reads as a doorbell effect. Same compiler
+      # on both too -- the variant inherits amdclang++ and the SDK pin. Watch
+      # the branch: a force-push there strands this pin the way it stranded
+      # the c46f6fce937 SHA an earlier note recommended.
       #
       # The branch spells the vfio_device_host.cpp eventfd read with
       # [[maybe_unused]] where develop has (void)::read. That was the form GCC
-      # needed; under amdclang++ either compiles, and the branch can drop it
-      # at its next rebase.
+      # needed and it keeps the branch buildable with either compiler; under
+      # amdclang++ both compile.
       sbates-fork:
         suffix: "-sbates-fork"
         description: >-
-          rocjitsu from the vfio-doorbell-rebase branch, built against the
+          rocjitsu from the vfio-mmio-write branch, built against the
           sbates130272 libvfio-user fork, calling the host MMIO doorbell and
           vfu_mmio_write paths rather than only linking against them.
         vars:
           # A branch head, so a force-push rebuilds something different under
           # the same tag. Pinned by SHA for that reason, like every other fork
           # pin here. version-scrub.sh skips variants, so it will not move.
-          rocjitsu_commit: 91d84a7a6892222eed434101ea10ac0b299a429c
+          rocjitsu_commit: bfdc95a892583d28c2ab10f48eac63b0f3fca99e
           # This branch already points its own rj_libvfio_user.cmake at the
           # fork at exactly this SHA, so the override below is belt-and-braces
           # rather than the mechanism. Kept deliberately: it pins the library

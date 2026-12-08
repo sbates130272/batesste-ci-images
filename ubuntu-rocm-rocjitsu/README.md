@@ -458,7 +458,7 @@ a consumer takes it, per [Verifying an image](#verifying-an-image).
 | Variant | Repository suffix | What differs |
 | --- | --- | --- |
 | *(default)* | *(none)* | `develop`, with libvfio-user as upstream's own cmake pins it: `nutanix/libvfio-user` at `5b9c722` |
-| `sbates-fork` | `-sbates-fork` | `users/stebates/rocjitsu-vfio-doorbell-rebase`, built against the `sbates130272` libvfio-user fork and **calling** the doorbell and `vfu_mmio_write` paths |
+| `sbates-fork` | `-sbates-fork` | `users/stebates/rocjitsu-vfio-mmio-write`, built against the `sbates130272` libvfio-user fork and **calling** the doorbell and `vfu_mmio_write` paths |
 
 Unlike the other `sbates-fork` variants, this one cannot simply layer on a
 different base: rocjitsu's libvfio-user is pinned inside upstream ROCm's
@@ -491,11 +491,9 @@ cmake drifts, and because a misspelled or ignored variable would otherwise fall
 back to upstream's pin and produce a green build of the wrong library.
 
 The branch is the doorbell work and a cmake commit on top of `develop` at
-`9e3c07b`, which the default target carried until 2026-12-08. The default has
-since moved 141 commits to `e1c8690`, so the two are not strictly comparable
-builds until the branch is rebased; a difference between them is only readable
-as a doorbell effect when both sit on the same `develop` SHA. Both use the
-same compiler.
+`899a53d`, which is also what the default target pins. The two images
+therefore differ by exactly those two commits, and a difference between them
+is readable as a doorbell effect. Move both pins together to keep it so.
 
 ## Tags
 
