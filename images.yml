@@ -452,7 +452,7 @@ images:
     base: ubuntu-libvfio-user
     artifact: true
     vars:
-      rocm_ernic_commit: bd902345b0f8f3863f535a0a09da9f21ce744737
+      rocm_ernic_commit: 277327c57e85db5559846ddd91561bbdd99bba9d
     build_args:
       ROCM_ERNIC_COMMIT: "{rocm_ernic_commit}"
     # This image links against libvfio-user, so that pin belongs in the tag:

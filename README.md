@@ -39,7 +39,7 @@ carries is pinned in qemu-minimal, which builds it; see
 
 [![Libvfio-User 9d0916c](https://img.shields.io/badge/Libvfio--User-9d0916c-FF6600)](https://gitlab.com/qemu-project/libvfio-user/-/commit/9d0916ca667df86cd4a398dc3d0f2eca39a47fc0)
 [![QEMU-Minimal c1f7765](https://img.shields.io/badge/QEMU--Minimal-c1f7765-FF6600)](https://github.com/sbates130272/qemu-minimal/commit/c1f776553045c5de6dd6317efdce37a311f7f923)
-[![ROCm-ERNIC bd90234](https://img.shields.io/badge/ROCm--ERNIC-bd90234-006F62)](https://github.com/ROCm/rocm-ernic/commit/bd902345b0f8f3863f535a0a09da9f21ce744737)
+[![ROCm-ERNIC 277327c](https://img.shields.io/badge/ROCm--ERNIC-277327c-006F62)](https://github.com/ROCm/rocm-ernic/commit/277327c57e85db5559846ddd91561bbdd99bba9d)
 [![Rocjitsu 899a53d](https://img.shields.io/badge/Rocjitsu-899a53d-006F62)](https://github.com/ROCm/rocm-systems/commit/899a53deba4b1e5fd8cc07e19d4e44eef24c6cdf)
 [![SDXI fc99487](https://img.shields.io/badge/SDXI-fc99487-006F62)](https://github.com/ROCm/rocm-systems/commit/fc99487b8e7a46e58624b6e4a2d94c639763b680)
 [![SPDK 5e718ba](https://img.shields.io/badge/SPDK-5e718ba-00A3E0)](https://github.com/spdk/spdk/commit/5e718baec525c8da03c4469cf1d55464fc580927)
