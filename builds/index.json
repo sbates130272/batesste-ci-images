@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "generated": "2026-12-04T23:41:33.114100+00:00",
-  "run_url": "https://github.com/sbates130272/batesste-ci-images/actions/runs/47444718680",
-  "sha": "cfd4d740df2a3ba7c3609103fe8a1ee090aadd0e",
+  "generated": "2026-12-08T00:16:09.864077+00:00",
+  "run_url": "https://github.com/sbates130272/batesste-ci-images/actions/runs/47947033486",
+  "sha": "e236b99f77481d987b78d8c9b5423608c911ed2d",
   "badges": [
     "build-base-images",
     "build-ubuntu-cuda-rocm",
