@@ -239,10 +239,11 @@ fi
 # This used to take develop's head on every run. develop moves several times a
 # day, so the pin moved six times in the life of a single branch, and each
 # move re-fingerprinted this image and everything layered on it. Worse, it was
-# an unreviewed roll of the dice every time: the Dockerfile's asserts are the
-# only test anywhere of the three upstream behaviours the vfio-user compute
-# path needs, because no CI enables ROCJITSU_ENABLE_VFIO. Moving rocjitsu is a
-# decision, so it is made by a person.
+# an unreviewed roll of the dice every time: the Dockerfile asserts three
+# upstream behaviours the vfio-user compute path needs, and that upstream's
+# ROCM_SDK_VERSION still matches rocjitsu_rocm_sdk_version, and neither runs
+# until the image is rebuilt. Moving rocjitsu is a decision, so it is made by a
+# person.
 #
 # The patches/ case still reports differently, because then the pin is not
 # merely deliberate but load-bearing: a series is applied with `git apply
@@ -257,7 +258,8 @@ elif check_nonempty "$ROCJITSU_LATEST" "ROCJITSU HEAD" \
     && [[ "$ROCJITSU_CURRENT" != "$ROCJITSU_LATEST" ]]; then
     echo "    note: ${ROCJITSU_BRANCH} has moved to ${ROCJITSU_LATEST:0:7}." \
          "Pinned deliberately -- bump it by hand, and rebuild" \
-         "ubuntu-rocm-rocjitsu so the Dockerfile's vfio asserts run."
+         "ubuntu-rocm-rocjitsu so the Dockerfile's vfio and ROCm SDK" \
+         "asserts run."
 fi
 
 echo "==> Fetching latest SDXI HEAD..."

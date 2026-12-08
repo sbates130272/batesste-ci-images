@@ -612,9 +612,54 @@ images:
       # Checked against 9e3c07b before moving, same list as last time: the
       # three behaviour markers are present, vfio_server.cpp still logs
       # "vfu: serving", and no vfu source mentions "aperture".
+      #
+      # Moved 2026-12-08, 9e3c07b -> e1c8690, 141 commits and nothing behind,
+      # together with the compiler: this image now builds rocjitsu with the
+      # ROCm SDK's amdclang++ instead of gcc-14. See rocjitsu_rocm_sdk_version
+      # below and the Dockerfile.
+      #
+      # That retires three things the notes above are built on, and they are
+      # left standing as history rather than rewritten:
+      #
+      #   - "No CI anywhere enables ROCJITSU_ENABLE_VFIO" stopped being true.
+      #     Upstream's rocjitsu-corpus-tests.yml builds the vfio-user server in
+      #     its `release` and `tsan` lanes, both with amdclang++. What nothing
+      #     upstream built was VFIO under GCC, which is what this image was
+      #     doing, and why it kept finding breakage upstream could not see.
+      #   - The patch is gone and the tree is built unmodified. amdclang++
+      #     accepts the (void)::read that GCC refused, so patches/ is empty and
+      #     the pin is no longer frozen -- deliberate still, per the top of
+      #     this note, but version-scrub.sh reports it as a plain lag again.
+      #   - "Do not take this pin backwards without putting the flag back" was
+      #     about GCC 14's -Werror=free-nonheap-object. It does not apply to a
+      #     clang build.
+      #
+      # Checked against e1c8690 before moving: the three behaviour markers are
+      # present and gfx1250_mi455x.json is unchanged. "aperture" now appears in
+      # two vfu headers, bus_plan.h and vfio_target_grants.h, but only in doc
+      # comments; the probe's guard reads the server's log, so it still cannot
+      # false-positive.
       rocjitsu_commit:
-        value: 9e3c07b333683e474380d763d1983c72ea134949
+        value: e1c8690c2790389390022f4973748e54890ae8a9
         env: ROCM_ROCJITSU_COMMIT
+      # The ROCm SDK whose amdclang++ compiles rocjitsu. Not a free choice: it
+      # is ROCM_SDK_VERSION from upstream's
+      # .github/workflows/rocjitsu-corpus-tests.yml at rocjitsu_commit, so the
+      # server is built with the compiler upstream tests that commit with. The
+      # Dockerfile reads the workflow out of the checked-out tree and fails the
+      # build if this disagrees, which makes it a pin that moves with
+      # rocjitsu_commit or not at all. version-scrub.sh does not track it for
+      # the same reason.
+      #
+      # Unrelated to rocm_version in defaults, which is the therock apt line
+      # the hipcc-carrying images install. This one is a nightly wheel from
+      # rocm.nightlies.amd.com, used in a build stage and not shipped.
+      #
+      # The sbates-fork variant inherits it, and may: its branch carries the
+      # same workflow value.
+      rocjitsu_rocm_sdk_version:
+        value: "10.1.0a20260812"
+        env: ROCM_ROCJITSU_ROCM_SDK_VERSION
       # Compile-time log groups (emulation/rocjitsu/cmake/rj_log.cmake): OFF,
       # ALL, a comma-separated subset of VM, CP, DBT_HOOKS, PLUGINS, DRIVER, or
       # a raw bitmask.
@@ -712,6 +757,7 @@ images:
       ROCJITSU_CONFIG: "{rocjitsu_config}"
       ROCJITSU_VRAM_APERTURE_BYTES: "{rocjitsu_vram_aperture}"
       ROCJITSU_LOG_GROUPS: "{rocjitsu_log_groups}"
+      ROCJITSU_ROCM_SDK_VERSION: "{rocjitsu_rocm_sdk_version}"
       LIBVFIO_USER_REPO: "{libvfio_user_override_repo}"
       LIBVFIO_USER_COMMIT: "{libvfio_user_override_commit}"
     variant: "rocjitsu.{rocjitsu_commit|short}"
@@ -719,6 +765,7 @@ images:
       "{ns}.rocjitsu.branch": "{rocjitsu_branch}"
       "{ns}.rocjitsu.commit": "{rocjitsu_commit}"
       "{ns}.rocjitsu.log-groups": "{rocjitsu_log_groups}"
+      "{ns}.rocjitsu.rocm-sdk": "{rocjitsu_rocm_sdk_version}"
       # What was asked for, not what it resolved to -- `max` depends on the
       # profile. The resolved byte count is in rocjitsu-build.json, which is
       # read off the image rather than off the tag.
@@ -764,29 +811,26 @@ images:
       # therefore carries the whole peer-fabric stack, and the argument for
       # this variant is back to the doorbell commit alone.
       #
-      # What remains true, and is the only reason to keep it: no upstream CI
-      # enables ROCJITSU_ENABLE_VFIO, and
+      # What remains true, and is the only reason to keep it:
       # users/stebates/rocjitsu-vfio-doorbell-rebase is still the first and
-      # only consumer of VFIO_USER_HOST_DOORBELL_FD anywhere.
+      # only consumer of VFIO_USER_HOST_DOORBELL_FD anywhere, and upstream's
+      # VFIO lanes build against its own libvfio-user pin, not this fork.
       #
-      # What that costs is now as small as it gets, which is the other half of
-      # the 2026-12-04 move. The branch used to be eleven hundred commits
-      # behind the default and the two were nowhere near comparable builds; it
-      # has been rebased, and is now two commits on top of the very develop SHA
-      # the default pins -- the doorbell work, and a cmake commit naming the
-      # libvfio-user fork. So a difference between this image and the default
-      # *is* readable as a doorbell effect again, which was the whole point.
-      # Watch the branch: a force-push there strands this pin the way it
-      # stranded the c46f6fce937 SHA an earlier note recommended.
+      # The 2026-12-04 rebase put the branch two commits on top of the develop
+      # SHA the default then pinned, 9e3c07b -- the doorbell work, and a cmake
+      # commit naming the libvfio-user fork -- so that a difference between
+      # this image and the default read as a doorbell effect. The default moved
+      # to e1c8690 on 2026-12-08 and this did not, so the branch is 141 commits
+      # behind it again and the two are not strictly comparable until it is
+      # rebased. Same compiler on both, at least: the variant inherits
+      # amdclang++ and the SDK pin. Watch the branch: a force-push there
+      # strands this pin the way it stranded the c46f6fce937 SHA an earlier
+      # note recommended.
       #
-      # The gcc-14 question an earlier note left open is settled, and settled
-      # the way it said to settle it. The branch takes develop's own form for
-      # both call sites: the EINTR retry loop upstream wrote for
-      # vfio_target_grants.cpp, and [[maybe_unused]] for the vfio_device_host.cpp
-      # read that upstream still has not fixed. That second one is the single
-      # hunk ubuntu-rocm-rocjitsu/patches/ still carries for the default, which
-      # is why the patch loop reports it as already present here and applies
-      # nothing. Nothing local is carried forward.
+      # The branch spells the vfio_device_host.cpp eventfd read with
+      # [[maybe_unused]] where develop has (void)::read. That was the form GCC
+      # needed; under amdclang++ either compiles, and the branch can drop it
+      # at its next rebase.
       sbates-fork:
         suffix: "-sbates-fork"
         description: >-

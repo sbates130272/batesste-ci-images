@@ -40,7 +40,7 @@ carries is pinned in qemu-minimal, which builds it; see
 [![Libvfio-User 9d0916c](https://img.shields.io/badge/Libvfio--User-9d0916c-FF6600)](https://gitlab.com/qemu-project/libvfio-user/-/commit/9d0916ca667df86cd4a398dc3d0f2eca39a47fc0)
 [![QEMU-Minimal c1f7765](https://img.shields.io/badge/QEMU--Minimal-c1f7765-FF6600)](https://github.com/sbates130272/qemu-minimal/commit/c1f776553045c5de6dd6317efdce37a311f7f923)
 [![ROCm-ERNIC bd90234](https://img.shields.io/badge/ROCm--ERNIC-bd90234-006F62)](https://github.com/ROCm/rocm-ernic/commit/bd902345b0f8f3863f535a0a09da9f21ce744737)
-[![Rocjitsu 9e3c07b](https://img.shields.io/badge/Rocjitsu-9e3c07b-006F62)](https://github.com/ROCm/rocm-systems/commit/9e3c07b333683e474380d763d1983c72ea134949)
+[![Rocjitsu e1c8690](https://img.shields.io/badge/Rocjitsu-e1c8690-006F62)](https://github.com/ROCm/rocm-systems/commit/e1c8690c2790389390022f4973748e54890ae8a9)
 [![SDXI fc99487](https://img.shields.io/badge/SDXI-fc99487-006F62)](https://github.com/ROCm/rocm-systems/commit/fc99487b8e7a46e58624b6e4a2d94c639763b680)
 [![SPDK 5e718ba](https://img.shields.io/badge/SPDK-5e718ba-00A3E0)](https://github.com/spdk/spdk/commit/5e718baec525c8da03c4469cf1d55464fc580927)
 [![Fio d2dcd7e](https://img.shields.io/badge/Fio-d2dcd7e-4B8BBE)](https://github.com/axboe/fio/commit/d2dcd7e053d1902d2420f151c83990e6acdd9f8c)
@@ -119,9 +119,9 @@ and pushing of these images.
   software-emulated AMD GPU vfio-user server for KFD/amdgpu bring-up without
   real hardware. Tracks `develop`: the gfx1250 vfio-compute work this image
   followed on a review branch (PRs #11391–#11397) has landed, and the local
-  patch series it used to carry with it. The tree is now built unmodified, but
-  nothing upstream tests the vfio-user compute path — no CI anywhere enables
-  `ROCJITSU_ENABLE_VFIO` — so the build asserts the behaviours a guest needs.
+  patch series it used to carry with it. The tree is built unmodified, with
+  the ROCm SDK's `amdclang++` — the compiler upstream's own VFIO lanes use —
+  and the build asserts the behaviours a guest needs.
   See `ubuntu-rocm-rocjitsu/` for details.
 - **ubuntu-rocm-sdxi**: a vfio-user server presenting an emulated AMD SDXI
   data-mover — the SNIA-standardised copy engine being integrated into CPU
