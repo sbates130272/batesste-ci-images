@@ -93,9 +93,11 @@ ARG ROCJITSU_VRAM_APERTURE_BYTES=keep
 
 # Optional, and empty by default: build against a libvfio-user of our choosing
 # instead of the one emulation/rocjitsu/cmake/rj_libvfio_user.cmake pins
-# (nutanix/libvfio-user at v0.8). Set only by the -sbates-fork variant, to pick
-# up VFIO_USER_HOST_DOORBELL_FD (opcode 19) and vfu_setup_host_doorbell_cb().
-# See images.yml.
+# (nutanix/libvfio-user at 5b9c722). Nothing sets it today: it was what the
+# -sbates-fork variant used to build against the host-doorbell libvfio-user
+# fork, and that variant was removed on 2026-12-08. The hook and its assert
+# stay; later comments that speak of "the variant" describe a build that sets
+# these. See images.yml.
 #
 # Both or neither: a commit with no repo has nothing to fetch it from, and a
 # repo with no commit would track a force-pushed branch.

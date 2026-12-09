@@ -61,7 +61,6 @@ jobs:
     outputs:
       base: ${{ steps.refs.outputs.base }}
       vfu: ${{ steps.refs.outputs.vfu }}
-      vfu_fork: ${{ steps.refs.outputs.vfu_fork }}
     steps:
       - uses: actions/checkout@v7
 
@@ -109,17 +108,14 @@ jobs:
             >> "$GITHUB_OUTPUT"
           echo "vfu=${BASE_REGISTRY}:ubuntu-libvfio-user-${GITHUB_SHA}" \
             >> "$GITHUB_OUTPUT"
-          echo "vfu_fork=${BASE_REGISTRY}:ubuntu-libvfio-user-sbates-fork-${GITHUB_SHA}" \
-            >> "$GITHUB_OUTPUT"
-          # The third shared base joins the loop. `scope` and not `img`
-          # because a variant's key carries an @ that is neither a tag
+          # `scope` and not `img`, so a shared base that is a variant can
+          # join this loop: a variant's key carries an @ that is neither a tag
           # fragment nor an output key, and the scope is read from the tool
           # rather than derived by string surgery here -- the tool owns the
           # mapping (target_scope()), and a variant whose suffix is not simply
           # "-<variant>" would silently diverge from it.
           SCOPES="$(./ci-images-tool.py targets --json)"
-          for target in ubuntu-base ubuntu-libvfio-user \
-                        ubuntu-libvfio-user@sbates-fork; do
+          for target in ubuntu-base ubuntu-libvfio-user; do
             scope="$(echo "$SCOPES" \
               | jq -r --arg k "$target" '.[] | select(.key==$k) | .scope')"
             if [ -z "$scope" ]; then
@@ -180,28 +176,6 @@ jobs:
             }}:ubuntu-libvfio-user
           labels: ${{ steps.refs.outputs.ubuntu_libvfio_user_labels }}
 
-      # The fork base, built from the same Dockerfile with the fork's pins.
-      # Without it the matrix resolved ubuntu-vfu-doorbell and the ernic and
-      # qemu -sbates-fork variants through the default base above, so they
-      # shipped upstream libvfio-user under a vfu.3719c3a tag.
-      - name: Build and push ubuntu-libvfio-user@sbates-fork
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: ubuntu-libvfio-user/Dockerfile
-          push: true
-          tags: ${{ steps.refs.outputs.ubuntu_libvfio_user_sbates_fork_tags }}
-          build-args: |
-            ${{ steps.refs.outputs.ubuntu_libvfio_user_sbates_fork_args }}
-            BASE_IMAGE=${{ steps.refs.outputs.base }}
-          cache-from: >-
-            type=registry,ref=${{ env.CACHE_REGISTRY }}:ubuntu-libvfio-user-sbates-fork
-          cache-to: >-
-            type=registry,mode=max,image-manifest=true,oci-mediatypes=true,ref=${{
-              env.CACHE_REGISTRY
-            }}:ubuntu-libvfio-user-sbates-fork
-          labels: ${{ steps.refs.outputs.ubuntu_libvfio_user_sbates_fork_labels }}
-
   build-and-push:
     name: Build and Push ${{ matrix.target.key }}
     runs-on: ubuntu-26.04
@@ -226,10 +200,6 @@ jobs:
       # build-bases just published to the GHCR scratch tag.
       BASE_IMAGE_FOR_UBUNTU_BASE: ${{ needs.build-bases.outputs.base }}
       BASE_IMAGE_FOR_UBUNTU_LIBVFIO_USER: ${{ needs.build-bases.outputs.vfu }}
-      # Keyed by the base's *scope*: without it every dependant of the fork
-      # base resolves through the line above and gets the default. See
-      # base_image_for() in ci-images-tool.py.
-      BASE_IMAGE_FOR_UBUNTU_LIBVFIO_USER_SBATES_FORK: ${{ needs.build-bases.outputs.vfu_fork }}
     steps:
       - uses: actions/checkout@v7
 

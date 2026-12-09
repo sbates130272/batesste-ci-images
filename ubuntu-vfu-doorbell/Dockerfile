@@ -11,13 +11,21 @@
 # fingerprinted against this repo's source like every other image here. Treat
 # ghcr as upstream's build and this as the one the qemu-tool xio stack pins.
 #
-# It layers on ubuntu-libvfio-user@sbates-fork and not the default, and that is
-# load-bearing rather than cautious: the ringer's default write path calls
-# vfu_mmio_write(), which exists only in the sbates130272 fork. Against
-# upstream libvfio-user the CMakeLists quietly compiles that path out and
-# leaves only `--ringer vfu-doorbell,sgl` working -- a silent downgrade, which
-# the configure step below turns into a build failure.
-ARG BASE_IMAGE=docker.io/sbates130272/batesste-ci-images-ubuntu-libvfio-user-sbates-fork:latest
+# It layers on the default ubuntu-libvfio-user, which is upstream libvfio-user,
+# and that decides which of the ringer's two write paths the image has. The
+# ringer's `mmio` mode calls vfu_mmio_write(), which exists only in the
+# sbates130272 fork this repo stopped building on 2026-12-08; rocm-xio's
+# CMakeLists compiles that mode out when the symbol is missing. What is left is
+# `sgl` mode -- vfu_addr_to_sgl() + vfu_sgl_write(), both upstream API -- which
+# reaches an address that is in the ringer's DMA table. A peer device's BAR is
+# in that table when QEMU announces it, which is what x-peer-mmio on the
+# peer-mmio QEMU image does. So this image pairs with that QEMU, and a ring has
+# to ask for the mode by name: `--ringer vfu-doorbell,sgl`. `mmio` is still
+# vfu-ring's default and will fail against this image.
+#
+# The configure step below asserts that this is the build it got, in both
+# directions, and vfu-doorbell-build.json records it.
+ARG BASE_IMAGE=docker.io/sbates130272/batesste-ci-images-ubuntu-libvfio-user:latest
 # hadolint ignore=DL3006
 FROM ${BASE_IMAGE} AS build
 
@@ -46,10 +54,13 @@ RUN git clone --branch "${ROCM_XIO_BRANCH}" "${ROCM_XIO_REPO}" /src && \
 # guest, against the guest's kernel headers, and has no business in this image.
 #
 # The grep is the point of this step as much as the build is. CMake's
-# check_symbol_exists() for vfu_mmio_write is a *message*, not an error, so a
-# base image without the fork produces a working build of a crippled binary.
-# Asserting on the message is what makes that case loud. It cannot be replaced
-# by asserting the base image's name, which says nothing about what is in it.
+# check_symbol_exists() for vfu_mmio_write is a *message*, not an error, so
+# which write paths the binary has is decided silently by what the base image
+# happens to contain. This image is meant to be the upstream-libvfio-user
+# build, with `sgl` mode only, so the message has to be there: a base that does
+# have vfu_mmio_write() is a different image from the one the tag, the README
+# and vfu-doorbell-build.json describe. It cannot be replaced by asserting the
+# base image's name, which says nothing about what is in it.
 #
 # Redirected to a file and cat'd back rather than piped through `tee`: a pipe
 # reports the *last* stage's status, so a cmake that failed to configure at all
@@ -61,10 +72,11 @@ RUN cmake -S /src/tools/vfu-doorbell -B /build-vfu \
         > /tmp/cmake-configure.log 2>&1 || \
         { cat /tmp/cmake-configure.log >&2; exit 1; }; \
     cat /tmp/cmake-configure.log; \
-    if grep -q "no vfu_mmio_write" /tmp/cmake-configure.log; then \
-        echo "ERROR: the base image's libvfio-user has no vfu_mmio_write(), so" \
-             "the ringer's default write path would be compiled out. This image" \
-             "must be built on ubuntu-libvfio-user@sbates-fork." >&2; \
+    if ! grep -q "no vfu_mmio_write" /tmp/cmake-configure.log; then \
+        echo "ERROR: the base image's libvfio-user has vfu_mmio_write(), so" \
+             "this is not upstream libvfio-user and the ringer was built with" \
+             "an mmio mode this image does not advertise. Build on the default" \
+             "ubuntu-libvfio-user." >&2; \
         exit 1; \
     fi && \
     cmake --build /build-vfu --target vfu-doorbell -j"$(nproc)" && \
@@ -89,7 +101,8 @@ RUN ln -sf /opt/vfu/vfu-doorbell /usr/local/bin/vfu-doorbell && \
   "rocm_xio_branch": "%s",\n\
   "rocm_xio_commit": "%s",\n\
   "libvfio_user_commit": "%s",\n\
-  "mmio_write_path": true,\n\
+  "mmio_write_path": false,\n\
+  "ringer_modes": ["sgl"],\n\
   "binary": "/opt/vfu/vfu-doorbell"\n\
 }\n' \
         "${ROCM_XIO_REPO}" \

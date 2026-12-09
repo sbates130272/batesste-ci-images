@@ -10,9 +10,10 @@
 # recorded below for provenance instead of being pinned from images.yml.
 #
 # LIBVFIO_USER_REPO/COMMIT below are the one deliberate exception, and empty
-# unless asked for: the -sbates-fork variant sets them to move the submodule
-# forward onto the host-doorbell-fd branch. That is a variant precisely so this
-# default keeps the decoupling the paragraph above describes.
+# unless asked for. Nothing asks today: the -sbates-fork variant that set them,
+# to move the submodule onto the host-doorbell-fd branch, was removed on
+# 2026-12-08. The hook stays, off by default so the decoupling the paragraph
+# above describes holds.
 ARG BASE_IMAGE=docker.io/sbates130272/batesste-ci-images-ubuntu-base:latest
 # hadolint ignore=DL3006
 FROM ${BASE_IMAGE}
@@ -78,9 +79,8 @@ ARG SPDK_COMMIT
 RUN : "${SPDK_COMMIT:?set from images.yml by ci-images-tool.py; pass --build-arg SPDK_COMMIT=... for a bare docker build}"
 
 # Optional, and empty by default: check the libvfio-user submodule out at a ref
-# of its own instead of the one SPDK pins. Set only by the -sbates-fork variant,
-# to build the target against the fork carrying VFIO_USER_HOST_DOORBELL_FD
-# (opcode 19) so it can call vfu_setup_host_doorbell_cb(). See images.yml.
+# of its own instead of the one SPDK pins. Unused since the -sbates-fork
+# variant was removed; see images.yml.
 #
 # Both or neither: a commit with no repo would be fetched from whatever the
 # submodule points at, which is a different build than the one asked for.

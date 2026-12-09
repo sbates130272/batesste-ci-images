@@ -62,20 +62,12 @@ so a build that differs only in a pin gets its own tag.
 
 ## Variants
 
-| Variant | Repository suffix | What differs |
-| --- | --- | --- |
-| *(default)* | *(none)* | Built against the pinned upstream libvfio-user |
-| `sbates-fork` | `-sbates-fork` | Same rocm-ernic, built against the `sbates130272` libvfio-user fork carrying the host MMIO doorbell fd protocol |
+None. The image is rocm-ernic built against the pinned upstream libvfio-user.
 
-The variant layers on `ubuntu-libvfio-user@sbates-fork` through
-`base_variant`, so it is the same rocm-ernic commit against a different
-vfio-user library — use it with `ubuntu-qemu-libvfio-user-sbates-fork`, which
-is the QEMU that speaks the opcode. Both pins are already in the tag, so the
-two cannot collide: `ernic.<sha>-vfu.8039244` against `ernic.<sha>-vfu.3719c3a`.
-
-Making the ERNIC server actually take doorbell fds — calling
-`vfu_setup_host_doorbell_cb()` rather than sending a `REGION_WRITE` per ring —
-is a change in rocm-ernic itself. This variant only makes the API reachable.
+There was an `sbates-fork` variant, the same rocm-ernic built against a
+libvfio-user fork carrying the host MMIO doorbell fd protocol. It was removed
+on 2026-12-08 with that fork. Its published tags remain on Docker Hub; nothing
+builds new ones.
 
 ## Tags
 

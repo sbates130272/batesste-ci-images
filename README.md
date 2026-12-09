@@ -39,7 +39,7 @@ carries is pinned in qemu-minimal, which builds it; see
 
 [![Libvfio-User 9d0916c](https://img.shields.io/badge/Libvfio--User-9d0916c-FF6600)](https://gitlab.com/qemu-project/libvfio-user/-/commit/9d0916ca667df86cd4a398dc3d0f2eca39a47fc0)
 [![QEMU-Minimal c1f7765](https://img.shields.io/badge/QEMU--Minimal-c1f7765-FF6600)](https://github.com/sbates130272/qemu-minimal/commit/c1f776553045c5de6dd6317efdce37a311f7f923)
-[![ROCm-ERNIC bd90234](https://img.shields.io/badge/ROCm--ERNIC-bd90234-006F62)](https://github.com/ROCm/rocm-ernic/commit/bd902345b0f8f3863f535a0a09da9f21ce744737)
+[![ROCm-ERNIC 277327c](https://img.shields.io/badge/ROCm--ERNIC-277327c-006F62)](https://github.com/ROCm/rocm-ernic/commit/277327c57e85db5559846ddd91561bbdd99bba9d)
 [![Rocjitsu 899a53d](https://img.shields.io/badge/Rocjitsu-899a53d-006F62)](https://github.com/ROCm/rocm-systems/commit/899a53deba4b1e5fd8cc07e19d4e44eef24c6cdf)
 [![SDXI fc99487](https://img.shields.io/badge/SDXI-fc99487-006F62)](https://github.com/ROCm/rocm-systems/commit/fc99487b8e7a46e58624b6e4a2d94c639763b680)
 [![SPDK 5e718ba](https://img.shields.io/badge/SPDK-5e718ba-00A3E0)](https://github.com/spdk/spdk/commit/5e718baec525c8da03c4469cf1d55464fc580927)
@@ -63,15 +63,11 @@ carries is pinned in qemu-minimal, which builds it; see
 | ubuntu-cuda-rocm-fio-async-hipfile (job: ubuntu-cuda-rocm-fio@async-hipfile) | fio from ROCm's unmerged async hipFile branch, adding hipfile_mode=sync\|batch\|stream to libhipfile. | &mdash; | [`batesste-ci-images-ubuntu-cuda-rocm-fio-async-hipfile`](https://hub.docker.com/r/sbates130272/batesste-ci-images-ubuntu-cuda-rocm-fio-async-hipfile) | [![ubuntu-cuda-rocm-fio-async-hipfile main](https://img.shields.io/endpoint?url=https%3A%2F%2Fsbates130272.github.io%2Fbatesste-ci-images%2Fbuilds%2Fbadge-build-ubuntu-cuda-rocm-fio-async-hipfile.json)](https://github.com/sbates130272/batesste-ci-images/actions/workflows/batesste-ci-images-dockerfile-test.yml?query=branch%3Amain+event%3Apush) |
 | ubuntu-rocm-nixl | NIXL, NIXLBench and libfabric built from source over a ROCm-enabled UCX, for AMD GPU transfers. | &mdash; | [`batesste-ci-images-ubuntu-rocm-nixl`](https://hub.docker.com/r/sbates130272/batesste-ci-images-ubuntu-rocm-nixl) | [![ubuntu-rocm-nixl main](https://img.shields.io/endpoint?url=https%3A%2F%2Fsbates130272.github.io%2Fbatesste-ci-images%2Fbuilds%2Fbadge-build-ubuntu-rocm-nixl.json)](https://github.com/sbates130272/batesste-ci-images/actions/workflows/batesste-ci-images-dockerfile-test.yml?query=branch%3Amain+event%3Apush) |
 | ubuntu-rocm-ernic | A source build of rocm-ernic, which emulates an RDMA NIC and serves it to a guest over vfio-user. | &mdash; | [`batesste-ci-images-ubuntu-rocm-ernic`](https://hub.docker.com/r/sbates130272/batesste-ci-images-ubuntu-rocm-ernic) | [![ubuntu-rocm-ernic main](https://img.shields.io/endpoint?url=https%3A%2F%2Fsbates130272.github.io%2Fbatesste-ci-images%2Fbuilds%2Fbadge-build-ubuntu-rocm-ernic.json)](https://github.com/sbates130272/batesste-ci-images/actions/workflows/batesste-ci-images-dockerfile-test.yml?query=branch%3Amain+event%3Apush) |
-| ubuntu-rocm-ernic-sbates-fork (job: ubuntu-rocm-ernic@sbates-fork) | rocm-ernic built against the sbates130272 libvfio-user fork, with the host MMIO doorbell fd protocol available to the vfio-user server. | &mdash; | [`batesste-ci-images-ubuntu-rocm-ernic-sbates-fork`](https://hub.docker.com/r/sbates130272/batesste-ci-images-ubuntu-rocm-ernic-sbates-fork) | [![ubuntu-rocm-ernic-sbates-fork main](https://img.shields.io/endpoint?url=https%3A%2F%2Fsbates130272.github.io%2Fbatesste-ci-images%2Fbuilds%2Fbadge-build-ubuntu-rocm-ernic-sbates-fork.json)](https://github.com/sbates130272/batesste-ci-images/actions/workflows/batesste-ci-images-dockerfile-test.yml?query=branch%3Amain+event%3Apush) |
 | ubuntu-rocm-rocjitsu | An emulated gfx1250 GPU served by rocjitsu over vfio-user, so a guest needs no physical GPU. | BAR0 `max` | [`batesste-ci-images-ubuntu-rocm-rocjitsu`](https://hub.docker.com/r/sbates130272/batesste-ci-images-ubuntu-rocm-rocjitsu) | [![ubuntu-rocm-rocjitsu main](https://img.shields.io/endpoint?url=https%3A%2F%2Fsbates130272.github.io%2Fbatesste-ci-images%2Fbuilds%2Fbadge-build-ubuntu-rocm-rocjitsu.json)](https://github.com/sbates130272/batesste-ci-images/actions/workflows/batesste-ci-images-dockerfile-test.yml?query=branch%3Amain+event%3Apush) |
-| ubuntu-rocm-rocjitsu-sbates-fork (job: ubuntu-rocm-rocjitsu@sbates-fork) | rocjitsu from the vfio-mmio-write branch, built against the sbates130272 libvfio-user fork, calling the host MMIO doorbell and vfu_mmio_write paths rather than only linking against them. | BAR0 `max` | [`batesste-ci-images-ubuntu-rocm-rocjitsu-sbates-fork`](https://hub.docker.com/r/sbates130272/batesste-ci-images-ubuntu-rocm-rocjitsu-sbates-fork) | [![ubuntu-rocm-rocjitsu-sbates-fork main](https://img.shields.io/endpoint?url=https%3A%2F%2Fsbates130272.github.io%2Fbatesste-ci-images%2Fbuilds%2Fbadge-build-ubuntu-rocm-rocjitsu-sbates-fork.json)](https://github.com/sbates130272/batesste-ci-images/actions/workflows/batesste-ci-images-dockerfile-test.yml?query=branch%3Amain+event%3Apush) |
 | ubuntu-rocm-sdxi | An emulated AMD SDXI data-mover served over vfio-user, so a guest needs no SDXI silicon. | &mdash; | [`batesste-ci-images-ubuntu-rocm-sdxi`](https://hub.docker.com/r/sbates130272/batesste-ci-images-ubuntu-rocm-sdxi) | [![ubuntu-rocm-sdxi main](https://img.shields.io/endpoint?url=https%3A%2F%2Fsbates130272.github.io%2Fbatesste-ci-images%2Fbuilds%2Fbadge-build-ubuntu-rocm-sdxi.json)](https://github.com/sbates130272/batesste-ci-images/actions/workflows/batesste-ci-images-dockerfile-test.yml?query=branch%3Amain+event%3Apush) |
 | ubuntu-spdk-libvfio-user | SPDK serving a PCIe NVMe controller with LBA and KV namespaces to a guest over vfio-user. | &mdash; | [`batesste-ci-images-ubuntu-spdk-libvfio-user`](https://hub.docker.com/r/sbates130272/batesste-ci-images-ubuntu-spdk-libvfio-user) | [![ubuntu-spdk-libvfio-user main](https://img.shields.io/endpoint?url=https%3A%2F%2Fsbates130272.github.io%2Fbatesste-ci-images%2Fbuilds%2Fbadge-build-ubuntu-spdk-libvfio-user.json)](https://github.com/sbates130272/batesste-ci-images/actions/workflows/batesste-ci-images-dockerfile-test.yml?query=branch%3Amain+event%3Apush) |
-| ubuntu-spdk-libvfio-user-sbates-fork (job: ubuntu-spdk-libvfio-user@sbates-fork) | SPDK's PCIe NVMe controller built against the sbates130272 libvfio-user fork, with the host MMIO doorbell fd protocol available to the target. | &mdash; | [`batesste-ci-images-ubuntu-spdk-libvfio-user-sbates-fork`](https://hub.docker.com/r/sbates130272/batesste-ci-images-ubuntu-spdk-libvfio-user-sbates-fork) | [![ubuntu-spdk-libvfio-user-sbates-fork main](https://img.shields.io/endpoint?url=https%3A%2F%2Fsbates130272.github.io%2Fbatesste-ci-images%2Fbuilds%2Fbadge-build-ubuntu-spdk-libvfio-user-sbates-fork.json)](https://github.com/sbates130272/batesste-ci-images/actions/workflows/batesste-ci-images-dockerfile-test.yml?query=branch%3Amain+event%3Apush) |
-| ubuntu-vfu-doorbell | rocm-xio's vfu-doorbell ringee and ringer, built against the host-doorbell libvfio-user fork. | &mdash; | [`batesste-ci-images-ubuntu-vfu-doorbell`](https://hub.docker.com/r/sbates130272/batesste-ci-images-ubuntu-vfu-doorbell) | [![ubuntu-vfu-doorbell main](https://img.shields.io/endpoint?url=https%3A%2F%2Fsbates130272.github.io%2Fbatesste-ci-images%2Fbuilds%2Fbadge-build-ubuntu-vfu-doorbell.json)](https://github.com/sbates130272/batesste-ci-images/actions/workflows/batesste-ci-images-dockerfile-test.yml?query=branch%3Amain+event%3Apush) |
+| ubuntu-vfu-doorbell | rocm-xio's vfu-doorbell ringee and ringer, built against upstream libvfio-user; the ringer writes in sgl mode. | &mdash; | [`batesste-ci-images-ubuntu-vfu-doorbell`](https://hub.docker.com/r/sbates130272/batesste-ci-images-ubuntu-vfu-doorbell) | [![ubuntu-vfu-doorbell main](https://img.shields.io/endpoint?url=https%3A%2F%2Fsbates130272.github.io%2Fbatesste-ci-images%2Fbuilds%2Fbadge-build-ubuntu-vfu-doorbell.json)](https://github.com/sbates130272/batesste-ci-images/actions/workflows/batesste-ci-images-dockerfile-test.yml?query=branch%3Amain+event%3Apush) |
 | ubuntu-qemu-libvfio-user | QEMU built with vfio-user, the qemu-tool CLI and ansible-core, but no guest; mount one at /output. | &mdash; | [`batesste-ci-images-ubuntu-qemu-libvfio-user`](https://hub.docker.com/r/sbates130272/batesste-ci-images-ubuntu-qemu-libvfio-user) | [![ubuntu-qemu-libvfio-user main](https://img.shields.io/endpoint?url=https%3A%2F%2Fsbates130272.github.io%2Fbatesste-ci-images%2Fbuilds%2Fbadge-build-ubuntu-qemu-libvfio-user.json)](https://github.com/sbates130272/batesste-ci-images/actions/workflows/batesste-ci-images-dockerfile-test.yml?query=branch%3Amain+event%3Apush) |
-| ubuntu-qemu-libvfio-user-sbates-fork (job: ubuntu-qemu-libvfio-user@sbates-fork) | QEMU from the sbates130272 fork, not the pinned upstream tag, adding unmerged PCI MMIO bridge work. | &mdash; | [`batesste-ci-images-ubuntu-qemu-libvfio-user-sbates-fork`](https://hub.docker.com/r/sbates130272/batesste-ci-images-ubuntu-qemu-libvfio-user-sbates-fork) | [![ubuntu-qemu-libvfio-user-sbates-fork main](https://img.shields.io/endpoint?url=https%3A%2F%2Fsbates130272.github.io%2Fbatesste-ci-images%2Fbuilds%2Fbadge-build-ubuntu-qemu-libvfio-user-sbates-fork.json)](https://github.com/sbates130272/batesste-ci-images/actions/workflows/batesste-ci-images-dockerfile-test.yml?query=branch%3Amain+event%3Apush) |
 | ubuntu-qemu-libvfio-user-peer-mmio (job: ubuntu-qemu-libvfio-user@peer-mmio) | QEMU from the sbates130272 fork with the x-peer-mmio series, announcing another device's BARs. | &mdash; | [`batesste-ci-images-ubuntu-qemu-libvfio-user-peer-mmio`](https://hub.docker.com/r/sbates130272/batesste-ci-images-ubuntu-qemu-libvfio-user-peer-mmio) | [![ubuntu-qemu-libvfio-user-peer-mmio main](https://img.shields.io/endpoint?url=https%3A%2F%2Fsbates130272.github.io%2Fbatesste-ci-images%2Fbuilds%2Fbadge-build-ubuntu-qemu-libvfio-user-peer-mmio.json)](https://github.com/sbates130272/batesste-ci-images/actions/workflows/batesste-ci-images-dockerfile-test.yml?query=branch%3Amain+event%3Apush) |
 
 <!-- END BUILD STATUS -->
@@ -856,7 +852,7 @@ something outside this repo pins a dated tag of should hold more history than
 the default:
 
 ```yaml
-      sbates-fork:
+      peer-mmio:
         prune:
           keep_days: 90
           keep_count: 20
@@ -1072,38 +1068,21 @@ racing the default build for them.
 | `ubuntu-cuda-rocm-fio` | `…-ubuntu-cuda-rocm-fio` |
 | `ubuntu-cuda-rocm-fio@async-hipfile` | `…-ubuntu-cuda-rocm-fio-async-hipfile` |
 | `ubuntu-qemu-libvfio-user` | `…-ubuntu-qemu-libvfio-user` |
-| `ubuntu-qemu-libvfio-user@sbates-fork` | `…-ubuntu-qemu-libvfio-user-sbates-fork` |
-| `ubuntu-libvfio-user` | `…-ubuntu-libvfio-user` |
-| `ubuntu-libvfio-user@sbates-fork` | `…-ubuntu-libvfio-user-sbates-fork` |
-| `ubuntu-rocm-ernic` | `…-ubuntu-rocm-ernic` |
-| `ubuntu-rocm-ernic@sbates-fork` | `…-ubuntu-rocm-ernic-sbates-fork` |
-| `ubuntu-spdk-libvfio-user` | `…-ubuntu-spdk-libvfio-user` |
-| `ubuntu-spdk-libvfio-user@sbates-fork` | `…-ubuntu-spdk-libvfio-user-sbates-fork` |
-| `ubuntu-rocm-rocjitsu` | `…-ubuntu-rocm-rocjitsu` |
-| `ubuntu-rocm-rocjitsu@sbates-fork` | `…-ubuntu-rocm-rocjitsu-sbates-fork` |
+| `ubuntu-qemu-libvfio-user@peer-mmio` | `…-ubuntu-qemu-libvfio-user-peer-mmio` |
 
-The five `sbates-fork` targets are one set and are meant to be used together:
-they carry the libvfio-user fork that adds `VFIO_USER_HOST_DOORBELL_FD`
-(opcode 19) and `vfu_mmio_write()`, and a server built against either can only
-negotiate it with a QEMU that also speaks it. With rocjitsu included, all three vfio-user servers in
-this repo — rocm-ernic's NIC, rocjitsu's GPU and SPDK's NVMe controller — can be
-built against one libvfio-user, alongside the library image itself and the QEMU
-that talks to them.
+`ubuntu-qemu-libvfio-user@peer-mmio` is QEMU with the `x-peer-mmio` series: set
+on a `vfio-user-pci` device, it announces the other devices' BARs to that
+device's server, so one emulated device can write the registers of another, a
+doorbell for instance. The server reaches them with upstream libvfio-user's own
+`vfu_addr_to_sgl()` and `vfu_sgl_write()`, so every server image here builds
+against the one pinned upstream libvfio-user, which is what
+`scripts/version-scrub.sh` tracks.
 
-They reach it three different ways, because the images are layered differently.
-`ubuntu-rocm-ernic@sbates-fork` and `ubuntu-qemu-libvfio-user@sbates-fork` use
-`base_variant: sbates-fork` to layer on the forked library image.
-`ubuntu-spdk-libvfio-user@sbates-fork` builds no such base and checks SPDK's own
-libvfio-user submodule out at the same SHA.
-`ubuntu-rocm-rocjitsu@sbates-fork` builds neither: its libvfio-user is pinned by
-upstream ROCm's own cmake, so the Dockerfile redirects that fetch with CMake's
-`FETCHCONTENT_SOURCE_DIR_<NAME>` escape hatch, leaving the rocm-systems tree
-unmodified.
-
-The default targets stay on the pinned upstream libvfio-user, which is what
-`scripts/version-scrub.sh` tracks. The
-fork pin is repeated in each variant — a variant can only override `vars:`, and
-those are literal — so `version-scrub.sh` warns if the five ever disagree.
+There used to be five `sbates-fork` variants as well: a libvfio-user fork
+adding `VFIO_USER_HOST_DOORBELL_FD` (opcode 19) and `vfu_mmio_write()`, the
+three servers built against it, and the QEMU that spoke it. They were removed
+on 2026-12-08 in favour of the path above. Their published tags remain on
+Docker Hub; nothing here builds new ones.
 
 Refer to one on the command line as `<image>@<variant>`; every subcommand that
 takes an image takes a target:

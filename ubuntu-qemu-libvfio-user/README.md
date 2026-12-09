@@ -85,12 +85,24 @@ The mount must be read-write. `entrypoint.sh` also accepts a guest under
 | Variant | Repository suffix | What differs |
 | --- | --- | --- |
 | *(default)* | *(none)* | Upstream QEMU at the pinned tag |
-| `sbates-fork` | `-sbates-fork` | Built from a pinned commit of the `sbates130272` fork, carrying the PCI MMIO bridge work that is not yet upstream |
+| `peer-mmio` | `-peer-mmio` | Built from a pinned commit of the `sbates130272` fork: the release tag plus the `x-peer-mmio` series |
 
-The fork branch is rebased and force-pushed as the series is reworked, so the
-variant pins a SHA rather than the branch. Bumping it means editing
-`qemu_commit` in [images.yml](../images.yml); the branch it came from is
-recorded in `qemu_branch` and in the `…qemu.branch` label.
+`x-peer-mmio=on` on a `vfio-user-pci` device makes QEMU announce the memory
+BARs of the *other* PCI devices in the guest to that device's server, so one
+emulated device can write the registers of another, a doorbell for instance. The
+BARs are announced without a file descriptor: the server reaches them with
+`DMA_READ` and `DMA_WRITE` messages, which QEMU performs as MMIO on the target.
+It is off by default and applies to the one device it is set on.
+
+The fork branch is rebased as the series is reworked, so the variant pins a
+SHA rather than the branch. Bumping it means editing `qemu_commit` in
+[images.yml](../images.yml); the branch it came from is recorded in
+`qemu_branch` and in the `…qemu.branch` label.
+
+There was an `sbates-fork` variant as well, carrying the host-doorbell fd
+client, the `pci-mmio-bridge` device and the NVMe `vram-dev` options. It was
+removed on 2026-12-08. Its published tags remain on Docker Hub; nothing builds
+new ones.
 
 ## Tags
 

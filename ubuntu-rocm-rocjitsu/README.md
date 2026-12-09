@@ -48,9 +48,9 @@ transport has to be the one upstream tested against.
   [Local patches](#local-patches).
 
   Three fields describe libvfio-user, because the cmake states what upstream
-  *declares* (`libvfio_user_upstream_tag`, `5b9c722`) and the `sbates-fork`
-  variant builds something else (`libvfio_user_tag`); `libvfio_user_source` is
-  `rocjitsu-cmake` or the fork's URL. On a default build the first two agree.
+  *declares* (`libvfio_user_upstream_tag`, `5b9c722`) and a build that sets the
+  override builds something else (`libvfio_user_tag`); `libvfio_user_source` is
+  `rocjitsu-cmake` or the override's URL. By default the first two agree.
 
 ## Compiler
 
@@ -354,13 +354,12 @@ both or build with `rocjitsu_vram_aperture: keep`. Measurements in
 
 Note also that large BAR is a P2P DMA concern rather than a prerequisite for
 ordinary use: gfx1250 agents enumerate and run fine on the shipped 256 MiB
-aperture. vfio-user P2P DMA additionally needs the fork QEMU image rather than
-the stock one.
+aperture. vfio-user P2P DMA additionally needs a QEMU that supports it rather
+than the stock one.
 
 ### Why only one profile gets this
 
-Both image variants carry it -- `-sbates-fork` inherits the var -- and the
-window follows whatever `rocjitsu_config` names, computed from that profile's
+The window follows whatever `rocjitsu_config` names, computed from that profile's
 own `local_mem_size`, so repointing the var needs no edit. The other 14
 profiles in `configs/` are left alone on purpose: `gfx1250_mi455x.json` is the
 only one upstream gives a `vm.gpu.pci` block, and on the rest the window would
@@ -455,52 +454,28 @@ a consumer takes it, per [Verifying an image](#verifying-an-image).
 
 ## Variants
 
-| Variant | Repository suffix | What differs |
-| --- | --- | --- |
-| *(default)* | *(none)* | `develop`, with libvfio-user as upstream's own cmake pins it: `nutanix/libvfio-user` at `5b9c722` |
-| `sbates-fork` | `-sbates-fork` | `users/stebates/rocjitsu-vfio-mmio-write`, built against the `sbates130272` libvfio-user fork and **calling** the doorbell and `vfu_mmio_write` paths |
+None. The image is `develop`, built unmodified, with libvfio-user as upstream's
+own cmake pins it: `nutanix/libvfio-user` at `5b9c722`.
 
-Unlike the other `sbates-fork` variants, this one cannot simply layer on a
-different base: rocjitsu's libvfio-user is pinned inside upstream ROCm's
-`emulation/rocjitsu/cmake/rj_libvfio_user.cmake`, not by anything this repo
-owns. So the Dockerfile clones the fork itself and redirects upstream's
-`FetchContent_Declare` with CMake's documented per-dependency escape hatch,
-`-DFETCHCONTENT_SOURCE_DIR_LIBVFIO-USER=…`, driven by
 `libvfio_user_override_repo` and `libvfio_user_override_commit` in
-[images.yml](../images.yml) — empty by default, engaged only when both are set,
-and deliberately *not* the shared `libvfio_user_repo`/`libvfio_user_commit`,
-which hold a real upstream SHA and would repoint every default build.
+[images.yml](../images.yml) can point the build at another libvfio-user: empty
+by default, engaged only when both are set, and deliberately *not* the shared
+`libvfio_user_repo`/`libvfio_user_commit`. The Dockerfile then redirects
+upstream's `FetchContent_Declare` with `-DFETCHCONTENT_SOURCE_DIR_LIBVFIO-USER`
+and asserts that it took. Nothing sets them today.
 
-This is a short forward step on the tree rocjitsu already pins rather than a
-cross-tree swap, which is what makes it buildable: upstream declares `5b9c722`
-(libvfio-user #885) and the fork is `9d0916c` (#928) plus four commits. The
-only public-header change is additive — 54 lines in `include/libvfio-user.h`
-and 21 in `include/vfio-user.h`, none removed — so every `vfu_*` symbol
-rocjitsu's `vfio_device_host.cpp` uses is declared identically in both, and
-`lib/`'s source list is unchanged, which `rj_libvfio_user.cmake` needs because
-it hand-lists those files.
-
-Unlike the ernic and SPDK variants, this one does not merely make the API
-reachable — it pins a rocjitsu that uses it: `vfio_device_host.cpp` calls
-`vfu_setup_host_doorbell_cb()` once and `vfu_mmio_write()` three times, making
-this the one image where the doorbell path is actually exercised. That branch
-also points its own `rj_libvfio_user.cmake` at the fork, at the same SHA, so
-the `FETCHCONTENT_SOURCE_DIR` override is belt-and-braces rather than the
-mechanism — kept because it pins the library from this repo if the branch's
-cmake drifts, and because a misspelled or ignored variable would otherwise fall
-back to upstream's pin and produce a green build of the wrong library.
-
-The branch is the doorbell work and a cmake commit on top of `develop` at
-`899a53d`, which is also what the default target pins. The two images
-therefore differ by exactly those two commits, and a difference between them
-is readable as a doorbell effect. Move both pins together to keep it so.
+There was an `sbates-fork` variant that did: a rocjitsu branch calling
+`vfu_setup_host_doorbell_cb()` and `vfu_mmio_write()`, built against a
+libvfio-user fork. It was removed on 2026-12-08 with that fork; its published
+tags remain on Docker Hub. The replacement is not here yet. Unmodified
+`develop` reaches guest addresses only through memory-mapped DMA regions, so it cannot
+write a peer device's registers when QEMU's `x-peer-mmio` announces them
+without a file descriptor; a fallback to upstream's `vfu_addr_to_sgl()` and
+`vfu_sgl_write()` fixes that, and the pin moves to it when it is on a branch.
 
 ## Tags
 
-The tag variant is the abbreviated commit, for example `rocjitsu.98f6a72`; the
-`sbates-fork` variant appends the libvfio-user commit and carries its own
-rocjitsu pin, `rocjitsu.faacfb0-vfu.3719c3a`, because upstream's libvfio-user
-pin is not a var here and the two would otherwise collide. The
+The tag variant is the abbreviated commit, for example `rocjitsu.899a53d`. The
 full tag also carries `g<sha7>` of this repository, so a change to the wrapper
 or the Dockerfile moves the tag even when the upstream pin has not. See the
 repository [README](../README.md) for the full tag scheme.
