@@ -1,6 +1,11 @@
 ARG BASE_IMAGE=docker.io/sbates130272/batesste-ci-images-ubuntu-base:latest
+
+# Two stages. The compiler is the ROCm SDK's amdclang++, and the SDK is 4.2 GB
+# installed, none of which the server links: ROCM_PATH only feeds rocjitsu's
+# test and device-kernel targets, and BUILD_TESTING is OFF here. So the SDK
+# lives in this stage and the image is assembled from /usr/local in the next.
 # hadolint ignore=DL3006
-FROM ${BASE_IMAGE}
+FROM ${BASE_IMAGE} AS build
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -8,12 +13,50 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     apt-get update && \
     apt-get install -y --no-install-recommends \
-    clang \
-    g++-14 \
-    gcc-14 \
-    libclang-rt-dev \
     libdrm-dev \
-    python3
+    python3 \
+    python3-venv
+
+# amdclang++ from the ROCm SDK wheels, because that is the only compiler
+# upstream builds the vfio-user server with: the `release` and `tsan` lanes of
+# .github/workflows/rocjitsu-corpus-tests.yml turn ROCJITSU_ENABLE_VFIO on and
+# both use it, and the one GCC lane leaves VFIO off. rocjitsu hardcodes
+# -Werror, so building this path with gcc-14 -- which this image did until
+# 2026-12-08 -- meant owning every GCC-only diagnostic in code upstream never
+# compiles that way: -Werror=free-nonheap-object in the fuzz targets, then
+# -Werror=unused-result on a (void)::read in vfio_device_host.cpp, which had to
+# be carried as a local patch.
+#
+# The version is upstream's ROCM_SDK_VERSION from that workflow at the pinned
+# rocjitsu commit. images.yml holds it and a RUN below asserts the two agree,
+# so a rocjitsu bump that moves upstream's SDK fails here and names it.
+#
+# Differences from upstream's install step, both deliberate. `rocm[devel]`
+# rather than `rocm[devel,libraries]`: the libraries extra is the device
+# runtime, gigabytes of it, and a host compiler needs none. And pip in a venv
+# rather than uv: the index serves everything the sdist needs, so there is no
+# second tool to fetch and pin.
+#
+# No stock clang, gcc-14 or libclang-rt-dev any more. amdclang++ selects the
+# base image's own GCC 15 installation for libstdc++ and the crt objects, and
+# that is also where the libstdc++.a behind -static-libstdc++ comes from.
+#
+# Installed before the source ARGs so a pin bump does not re-download it.
+ARG ROCJITSU_ROCM_SDK_VERSION
+ARG ROCM_SDK_INDEX_URL=https://rocm.nightlies.amd.com/whl-multi-arch/
+RUN : "${ROCJITSU_ROCM_SDK_VERSION:?set from images.yml by ci-images-tool.py; pass --build-arg ROCJITSU_ROCM_SDK_VERSION=... for a bare docker build}"
+RUN python3 -m venv /opt/rocm-sdk && \
+    /opt/rocm-sdk/bin/pip install --no-cache-dir --pre \
+        --index-url "${ROCM_SDK_INDEX_URL}" \
+        "rocm[devel]==${ROCJITSU_ROCM_SDK_VERSION}" && \
+    ln -s "$(/opt/rocm-sdk/bin/rocm-sdk path --root)" /opt/rocm-sdk/root && \
+    /opt/rocm-sdk/root/lib/llvm/bin/amdclang++ --version \
+        > /opt/rocm-sdk/compiler-version-full.txt && \
+    sed -n 1p /opt/rocm-sdk/compiler-version-full.txt \
+        > /opt/rocm-sdk/compiler-version.txt && \
+    test -s /opt/rocm-sdk/compiler-version.txt && \
+    cat /opt/rocm-sdk/compiler-version.txt
+ENV ROCM_PATH=/opt/rocm-sdk/root
 
 ARG ROCJITSU_REPO=https://github.com/ROCm/rocm-systems.git
 ARG ROCJITSU_BRANCH=develop
@@ -101,40 +144,35 @@ RUN git init /build/rocm-systems && \
         echo rocjitsu-cmake > /build/libvfio-user-source.txt; \
     fi
 
-# Local patches against ROCJITSU_COMMIT, applied in filename order. Each patch
-# states its own case in its header; today there is one, and it is what lets
-# develop compile at all here: ROCm/rocm-systems#13852 brought two call sites
-# that discard ::read/::write results with a cast to void, which GCC rejects
-# under the -Werror rocjitsu's own CMakeLists sets. Upstream has since taken
-# the write half in a form of its own, so the patch is down to the read. See
-# the patch.
+# The SDK that supplied the compiler has to be the one upstream builds this
+# commit with. Read out of the checked-out workflow rather than trusted from
+# images.yml, so the two cannot drift apart across a rocjitsu bump.
+RUN set -eu; \
+    wf=/build/rocm-systems/.github/workflows/rocjitsu-corpus-tests.yml; \
+    want="$(sed -n -E '/^[[:space:]]*ROCM_SDK_VERSION:/{s/^[[:space:]]*ROCM_SDK_VERSION:[[:space:]]*([^[:space:]]+).*/\1/p;q}' \
+        "${wf}")"; \
+    test -n "${want}"; \
+    if [ "${want}" != "${ROCJITSU_ROCM_SDK_VERSION}" ]; then \
+        echo "ERROR: ${ROCJITSU_COMMIT} is built upstream with ROCm SDK" \
+             "${want}, but images.yml pins ${ROCJITSU_ROCM_SDK_VERSION}." \
+             "Move rocjitsu_rocm_sdk_version with the rocjitsu pin." >&2; \
+        exit 1; \
+    fi
+
+# Local patches against ROCJITSU_COMMIT, applied in filename order. There are
+# none today and the tree is built unmodified: the one patch this carried made
+# a (void)::read acceptable to GCC, and amdclang++ accepts the cast as written.
+# patches/ holds only a README so the COPY below has something to copy.
 #
-# This directory was empty between 8245ae9 and now. The note that stood here
-# said "if a future head regresses, re-add the series and a pin freeze
-# together" -- this is that. Carrying any patch re-freezes rocjitsu_commit in
-# scripts/version-scrub.sh, which stops tracking the branch head and reports
-# the patch count instead; that is the designed behaviour, not a side effect.
-#
-# Each patch is applied if it is needed, skipped if the pinned tree already
-# has it, and fails the build if neither -- which is the same shape upstream's
-# own rj_libvfio_user.cmake uses for the libvfio-user fix it carries.
-#
-# "Already has it" is not hypothetical: ROCJITSU_COMMIT is a var, and the
-# -sbates-fork variant pins a branch that carries this very fix, because that
-# is where the fix was written. A series applied unconditionally turns every
-# such variant red, which is exactly what the first version of this block did.
-#
-# So what gets asserted is the *outcome* rather than the mechanism. The patch
-# count proves nothing -- zero is the right answer for a tree that already has
-# the fix -- so the behaviour assert further down greps the built source for
-# the fixed form instead. That is true whichever way the tree got there, and a
-# pin that has neither the fix nor the bug's context still fails here.
+# The mechanism stays because it costs nothing empty and re-adding a patch then
+# needs no edit here or in the metadata below. Each patch is applied if it is
+# needed, skipped if the pinned tree already has it, and fails the build if
+# neither -- ROCJITSU_COMMIT is a var, and a variant can pin a branch that
+# already carries a fix. Carrying any patch freezes rocjitsu_commit in
+# scripts/version-scrub.sh.
 #
 # No --3way, deliberately. The clone above is `fetch --depth 1`, so the object
-# store has no preimage blob to merge against and git reports "repository
-# lacks the necessary blob to perform 3-way merge" before falling back to a
-# direct apply anyway. The patch carries real index lines for the benefit of
-# anyone applying it to a full checkout by hand; they do nothing here.
+# store has no preimage blob to merge against.
 #
 # Keep the series short. A patch that survives more than a couple of pin bumps
 # belongs upstream, not here.
@@ -145,6 +183,7 @@ RUN set -eu; \
     : > /build/rocjitsu-patch-list.txt; \
     : > /build/rocjitsu-skipped-list.txt; \
     for patch in /build/patches/*.patch; do \
+        [ -e "${patch}" ] || continue; \
         name="$(basename "${patch}")"; \
         if git -C /build/rocm-systems apply --check "${patch}" 2>/dev/null; then \
             echo "applying ${name}"; \
@@ -184,25 +223,18 @@ RUN set -eu; \
 # define nothing expands costs nothing. Drop it when the default stops
 # fetching its libvfio-user from a pin somebody else moves.
 #
-# There used to be a -Wno-error=free-nonheap-object here, for upstream's fuzz
-# targets rather than for ours. At 73c3cf3, GCC 14 raised a false positive
-# inside std::vector::push_back in execution_fuzz_core.cpp and failed the whole
-# build at [747/760]; rocjitsu's CMakeLists adds fuzz/ unconditionally and
-# rj_configure_target() hardcodes -Werror, so there was no way to opt out of
-# compiling it. ROCm/rocm-systems#14530 "[rocjitsu] Fill execution fuzz inputs
-# without vector growth" merged as 33aacbb8 and sizes the vector up front, so
-# the reallocation path GCC 14 misread is gone. 33aacbb8 is an ancestor of the
-# 50be05a this image now pins and is *not* an ancestor of 73c3cf3, which is
-# what made the flag removable here rather than merely stale.
+# The two -Wno-error flags are upstream's own, passed by its workflow to every
+# clang lane: amdclang++ is newer than the warning set rocjitsu was written
+# against, and under the hardcoded -Werror an unknown -W option or an anonymous
+# struct in a third-party header would otherwise fail the build.
 #
-# Putting it back is a pin question, not a compiler question: moving
-# rocjitsu_commit to anything before 33aacbb8 needs the flag again. images.yml
-# says the same thing beside the pin.
+# The compiler is named by absolute path under ROCM_PATH, as upstream does, so
+# nothing depends on the SDK's venv being on PATH. ccache wraps it unchanged.
 #
-# What #14530 did not do is fix the class. The four fuzz/ subdirectories are
-# still added unconditionally and rj_configure_target still hardcodes -Werror,
-# so the next compiler false positive anywhere under fuzz/ breaks every
-# consumer of this image again. That half of the report was not taken.
+# -static-libstdc++ still holds under clang: the libstdc++ it links is the base
+# image's GCC 15 one, whose static archive ships in libstdc++-15-dev. The
+# runtime stage runs the server, so a binary that needed a shared library the
+# SDK supplied would fail the probe there rather than in a consumer.
 #
 # FETCHCONTENT_SOURCE_DIR_LIBVFIO-USER is CMake's documented per-dependency
 # override: FetchContent upper-cases the declared name (`libvfio-user`) and
@@ -215,13 +247,13 @@ RUN --mount=type=cache,target=/root/.cache/ccache,sharing=locked \
     -B /build/rocm-systems/build \
     -G Ninja \
     -S /build/rocm-systems/emulation/rocjitsu \
-    -DCMAKE_C_COMPILER=gcc-14 \
-    -DCMAKE_CXX_COMPILER=g++-14 \
+    "-DCMAKE_C_COMPILER=${ROCM_PATH}/lib/llvm/bin/amdclang" \
+    "-DCMAKE_CXX_COMPILER=${ROCM_PATH}/lib/llvm/bin/amdclang++" \
     -DCMAKE_C_COMPILER_LAUNCHER=ccache \
     -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
-    "-DCMAKE_CXX_FLAGS=-D_Static_assert=static_assert" \
+    "-DCMAKE_CXX_FLAGS=-D_Static_assert=static_assert -Wno-error=unknown-warning-option -Wno-error=nested-anon-types" \
     "-DCMAKE_SHARED_LINKER_FLAGS=-static-libstdc++" \
     "-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++" \
     -DCMAKE_INSTALL_PREFIX=/usr/local \
@@ -293,7 +325,7 @@ RUN set -eux; \
 # The file was deleted upstream, so fetching it means fetching from a commit on
 # a branch that has already been deleted once and can be pruned at any time.
 # Nothing upstream will restore it: develop has no executable firmware handling
-# anywhere and no CI that enables ROCJITSU_ENABLE_VFIO, so this is ours to own.
+# anywhere, so this is ours to own.
 COPY ubuntu-rocm-rocjitsu/vfio-guest-firmware.py \
      /usr/local/bin/vfio_guest_firmware.py
 RUN chmod 0755 /usr/local/bin/vfio_guest_firmware.py
@@ -425,6 +457,8 @@ RUN set -eu; \
   "libvfio_user_upstream_tag": "%s",\n\
   "libvfio_user_tag": "%s",\n\
   "json_c_tag": "%s",\n\
+  "compiler": "%s",\n\
+  "rocm_sdk_version": "%s",\n\
   "vfio_enabled": true,\n\
   "vram_aperture_bytes": %s,\n\
   "log_groups": "%s",\n\
@@ -442,12 +476,61 @@ RUN set -eu; \
         "${libvfio_user_upstream_tag}" \
         "${libvfio_user_tag}" \
         "${json_c_tag}" \
+        "$(cat /opt/rocm-sdk/compiler-version.txt)" \
+        "${ROCJITSU_ROCM_SDK_VERSION}" \
         "$(cat /usr/local/share/rocjitsu-vram-aperture.txt)" \
         "${ROCJITSU_LOG_GROUPS}" \
         "${ROCJITSU_CONFIG_DIR}" \
         > /usr/local/share/rocjitsu-build.json; \
-    cat /usr/local/share/rocjitsu-build.json; \
-    mkdir -p "${ROCJITSU_SOCKET_DIR}"
+    cat /usr/local/share/rocjitsu-build.json
+
+# Three upstream behaviours are the difference between an image that serves a
+# device and one a guest can boot and run kernels on. They replaced the local
+# series this image used to carry. Assert them here, where the failure names
+# what is missing, rather than as "Timeout waiting for VM flush ACK!" or a
+# dispatch that never retires.
+#
+# Grepping source is crude, but these are behaviours with no runtime probe
+# short of booting a guest, and each marker is the identifier the behaviour is
+# implemented under rather than incidental text.
+#
+# This used to assert the spelling of two eventfd call sites as well. That was
+# a GCC concern -- whether a discarded ::read/::write result was acknowledged
+# in a form GCC accepts -- and it left with the compiler.
+RUN set -eux; \
+    src=/build/rocm-systems/emulation/rocjitsu; \
+    vm=${src}/lib/rocjitsu/src/rocjitsu/vm/amdgpu; \
+    cat /usr/local/share/rocjitsu/patches.diffstat; \
+    grep -q 'kPageTableRootFlags' "${vm}/gpu_vm.cpp"; \
+    grep -q 'RoutesAddressesOutsideTheGartApertureToVram' \
+        "${src}/tests/pci/gpu_pci_device_test.cpp"; \
+    grep -q 'request_dynamic_scratch' "${vm}/command_processor.cpp"
+
+# The image proper. Same base as the build stage, so /usr/local can be taken
+# whole: everything the build installed is there, and nothing else is.
+#
+# The probes below run here rather than in the build stage on purpose. This is
+# the filesystem a consumer gets, with no SDK in it, so a server or tool that
+# had picked up a runtime dependency on the SDK fails here and not in a guest.
+# hadolint ignore=DL3006
+FROM ${BASE_IMAGE}
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    apt-get update && \
+    apt-get install -y --no-install-recommends \
+    python3
+
+COPY --from=build /usr/local/ /usr/local/
+
+ARG ROCJITSU_CONFIG=gfx1250_mi455x.json
+ENV ROCJITSU_CONFIG_DIR=/usr/local/share/rocjitsu/configs
+ENV ROCJITSU_SOCKET_DIR=/run/rocjitsu
+ENV ROCJITSU_CONFIG_PATH=${ROCJITSU_CONFIG_DIR}/${ROCJITSU_CONFIG}
+
+RUN ldconfig && mkdir -p "${ROCJITSU_SOCKET_DIR}"
 
 # Prove the vfio-user front end reaches a usable device, not just that it linked.
 # Only gfx_target_version 120500 has an IP discovery profile upstream
@@ -558,57 +641,6 @@ RUN set -eux; \
         --generation gfx950 --no-ip-discovery --output /tmp/fw-unsupported-gen; \
     test ! -e /tmp/fw-unsupported-gen; \
     rm -rf /tmp/ip_discovery.bin /tmp/fw-gap /tmp/fw-full /tmp/fw-gen
-
-# Three upstream behaviours are the difference between an image that serves a
-# device and one a guest can boot and run kernels on. They replaced the local
-# series this image used to carry, and nothing upstream tests them: no CI
-# anywhere enables ROCJITSU_ENABLE_VFIO, so a refactor on develop can take any
-# of them away with every check still green. Assert them here, where the
-# failure names what is missing, rather than as "Timeout waiting for VM flush
-# ACK!" or a dispatch that never retires.
-#
-# Grepping source is crude, but these are behaviours with no runtime probe
-# short of booting a guest, and each marker is the identifier the behaviour is
-# implemented under rather than incidental text.
-#
-# The eventfd fix is asserted the same way, against the source rather than
-# against a patch count. Counting patches would be asserting the mechanism:
-# zero applied is the right answer for a ROCJITSU_COMMIT that already carries
-# the fix, which is what the -sbates-fork variant pins, and a count cannot
-# tell that apart from an apply step that silently did nothing. The compiled
-# form can. Every patch in patches/ is either applied or already present by
-# the time this runs -- the loop above fails the build otherwise -- so this
-# checks that the result is what those two paths were supposed to produce.
-#
-# Reaching for the identifier rather than the whole line: the point is that
-# the return value is consumed, not how the surrounding call is spelled.
-#
-# Which is why the two eventfd sites are now asserted in two different forms.
-# The write in vfio_target_grants.cpp is checked for upstream's EINTR retry
-# loop and the read in vfio_device_host.cpp for our [[maybe_unused]], because
-# that is what each tree actually does -- upstream took the write half and
-# spelled it its own way, patches/ still carries the read half. Both assertions
-# say the same thing about behaviour; only the spelling differs. If upstream
-# takes the read half too, this becomes a second EINTR-loop grep and the patch
-# retires. The negative greps below are the ones that matter either way: they
-# fail on a tree that has regressed to a bare cast, whatever the positive form
-# of the day is.
-RUN set -eux; \
-    src=/build/rocm-systems/emulation/rocjitsu; \
-    vm=${src}/lib/rocjitsu/src/rocjitsu/vm/amdgpu; \
-    vfu=${src}/lib/rocjitsu/src/rocjitsu/vmm/vfu; \
-    grep -qE '::write\(.*\) < 0 && errno == EINTR' \
-        "${vfu}/vfio_target_grants.cpp"; \
-    grep -q 'maybe_unused.*ssize_t.*::read' "${vfu}/vfio_device_host.cpp"; \
-    ! grep -q '(void)::write' "${vfu}/vfio_target_grants.cpp"; \
-    ! grep -q '(void)::read' "${vfu}/vfio_device_host.cpp"; \
-    cat /usr/local/share/rocjitsu/patches.diffstat; \
-    grep -q 'kPageTableRootFlags' "${vm}/gpu_vm.cpp"; \
-    grep -q 'RoutesAddressesOutsideTheGartApertureToVram' \
-        "${src}/tests/pci/gpu_pci_device_test.cpp"; \
-    grep -q 'request_dynamic_scratch' "${vm}/command_processor.cpp"
-
-RUN rm -rf /build/rocm-systems /build/libvfio-user /build/patches /tmp/deps
 
 ENV PATH=/usr/local/bin:${PATH}
 
