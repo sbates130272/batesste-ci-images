@@ -201,6 +201,56 @@ RUN pipx install "ansible-core==${ANSIBLE_CORE_VERSION}" && \
     ansible-playbook --version && \
     ansible-galaxy --version
 
+# uv and uvx, for qemu-minimal, whose lanes run in this image and are moving
+# off pipx. It is here so a job does not fetch it with `curl | sh` or `pip
+# install uv` at run time, which is an unpinned download on every job.
+#
+# The upstream static binaries, pinned by version and checksum in images.yml
+# the way oras is pinned above -- bump both together. They go in
+# /usr/local/bin, 0755, because a job starts as root and then runs commands as
+# uid 1000 through setpriv, and that uid has no passwd entry and no home here.
+#
+# The environment makes uv use this image's Python and nothing else: it would
+# otherwise download a managed interpreter the first time a tool wanted a
+# version the image does not have, which is the same unpinned job-time fetch
+# by another route. UV_TOOL_DIR and UV_TOOL_BIN_DIR are to uv what PIPX_HOME
+# and PIPX_BIN_DIR above are to pipx, so `uv tool install <tool>` lands on
+# PATH without a job having to say where.
+#
+# pipx stays, and ansible stays on it: qemu-minimal removes its uses first.
+ARG UV_VERSION
+ARG UV_SHA256
+RUN : "${UV_VERSION:?set from images.yml by ci-images-tool.py; pass --build-arg UV_VERSION=... for a bare docker build}" \
+      "${UV_SHA256:?set from images.yml by ci-images-tool.py; pass --build-arg UV_SHA256=... for a bare docker build}"
+ENV UV_PYTHON_DOWNLOADS=never \
+    UV_PYTHON_PREFERENCE=only-system \
+    UV_TOOL_DIR=/opt/uv-tools \
+    UV_TOOL_BIN_DIR=/usr/local/bin
+RUN curl -fsSL -o /tmp/uv.tar.gz \
+        "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz" && \
+    echo "${UV_SHA256}  /tmp/uv.tar.gz" | sha256sum -c - && \
+    tar -xzf /tmp/uv.tar.gz -C /usr/local/bin --strip-components=1 \
+        uv-x86_64-unknown-linux-gnu/uv uv-x86_64-unknown-linux-gnu/uvx && \
+    chown root:root /usr/local/bin/uv /usr/local/bin/uvx && \
+    chmod 0755 /usr/local/bin/uv /usr/local/bin/uvx && \
+    rm -f /tmp/uv.tar.gz && \
+    test "$(uv --version | cut -d' ' -f2)" = "${UV_VERSION}" && \
+    uvx --version
+
+# What qemu-minimal asked to be true, asserted here so a uv bump that changes
+# any of it fails the build rather than a lane. The interpreter uv finds has to
+# be the image's own, with none downloaded; and uv has to start as the uid the
+# jobs drop to, which has no home, so HOME is unset for that half on purpose.
+RUN set -eu; \
+    uv python list --only-installed > /tmp/uv-pythons.txt; \
+    cat /tmp/uv-pythons.txt; \
+    grep -q '/usr/bin/python3' /tmp/uv-pythons.txt; \
+    if grep -q '/uv/python/' /tmp/uv-pythons.txt; then \
+        echo "ERROR: uv lists a managed Python it downloaded" >&2; exit 1; \
+    fi; \
+    env -u HOME setpriv --reuid 1000 --regid 1000 --clear-groups uv --version; \
+    rm -f /tmp/uv-pythons.txt
+
 # The mount point a guest payload is supplied at.  Empty in the image: nothing
 # here generates one, and entrypoint.sh errors clearly when nothing is mounted.
 RUN mkdir -p /output

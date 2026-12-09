@@ -1021,11 +1021,20 @@ images:
       # tag, which belongs to no branch. A fork variant fills it in and the
       # label appears only there.
       qemu_branch: ""
+      # uv, for qemu-minimal's lanes, which run in this image. The upstream
+      # static binary, pinned by release and by the sha256 of
+      # uv-x86_64-unknown-linux-gnu.tar.gz at that release: move both
+      # together. version-scrub.sh does not track it -- a consumer asked for a
+      # pinned uv, and when it moves is theirs to ask for.
+      uv_version: "0.13.13"
+      uv_sha256: f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9  # pre-commit: ignore
     build_args:
       QEMU_REPO: "{qemu_repo}"
       QEMU_COMMIT: "{qemu_commit}"
       QEMU_MINIMAL_REPO: "{qemu_minimal_repo}"
       QEMU_MINIMAL_COMMIT: "{qemu_minimal_commit}"
+      UV_VERSION: "{uv_version}"
+      UV_SHA256: "{uv_sha256}"
     # A release tag becomes qemu11.1.1; a fork branch or SHA is named rather
     # than dressed up as a version. Not expressible as a template.
     variant: "!qemu_variant"
@@ -1034,6 +1043,7 @@ images:
       "{ns}.qemu.commit": "{qemu_commit}"
       "{ns}.qemu.branch": "{qemu_branch}"
       "{ns}.libvfio-user.commit": "{libvfio_user_commit}"
+      "{ns}.uv.version": "{uv_version}"
     variants:
       # The x-peer-mmio series: a vfio-user client that announces *another*
       # device's BARs to the server, so a server can reach a peer device's

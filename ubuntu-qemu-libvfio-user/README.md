@@ -1,7 +1,7 @@
 # ubuntu-qemu-libvfio-user
 
 The QEMU builder/runner toolchain: QEMU built with vfio-user and slirp, the
-`qemu-tool` CLI, `ansible-core`, the Docker CLI, `oras` and `zstd`.
+`qemu-tool` CLI, `ansible-core`, `uv`, the Docker CLI, `oras` and `zstd`.
 
 ## Overview
 
@@ -45,6 +45,14 @@ guest.
   published contract.
 - **`oras` and `zstd`**, pinned by version and SHA256, for pulling published
   guest artifacts without installing them on the critical path of every job
+- **`uv` and `uvx`** in `/usr/local/bin`, pinned by version and SHA256
+  (`uv_version` in [images.yml](../images.yml), also the `…uv.version` label),
+  so a consumer job does not download an unpinned one at run time. The image
+  sets `UV_PYTHON_DOWNLOADS=never` and `UV_PYTHON_PREFERENCE=only-system`, so
+  it uses the image's own Python and fetches none, and `UV_TOOL_DIR=/opt/uv-tools`
+  with `UV_TOOL_BIN_DIR=/usr/local/bin`, so `uv tool install` lands on `PATH`.
+  It runs as an unprivileged user with no home directory; the build asserts
+  that. `pipx` is still installed alongside it.
 - **`pip3`** (`python3-pip`), so a consumer job does not have to `apt-get
   install` it itself. Installed `--no-install-recommends`, which is
   load-bearing: pip recommends `python3-dev`, which drags in `libexpat1-dev`
