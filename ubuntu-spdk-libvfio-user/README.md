@@ -92,8 +92,8 @@ of the value. The patch reads the length from CDW10, bounded by the transport's
 ## What is installed
 
 - SPDK at `/opt/spdk`, built
-  `--with-vfio-user --with-rdma --without-nvme-cuse --max-lcores=512
-  --target-arch=corei7`. The target binary is symlinked to
+  `--with-vfio-user --with-rdma --with-ublk --without-nvme-cuse
+  --max-lcores=512 --target-arch=corei7`. The target binary is symlinked to
   `/usr/local/bin/nvmf_tgt` and the RPC client to `/usr/local/bin/rpc.py`.
 - Provenance at `/usr/local/share/spdk-commit.txt`,
   `/usr/local/share/libvfio-user-commit.txt` and
@@ -107,6 +107,12 @@ side.
 initiator rather than TCP and vfio-user only. Enabled, not exercised — the
 entrypoint creates a `VFIOUSER` transport and nothing in this repo's CI stands
 up a verbs device, so an RDMA caller brings their own `SPDK_JSON_CONFIG`.
+
+`--with-ublk`: builds SPDK's ublk library, for a consumer rather than for this
+image. Nothing here starts a ublk server and `nvmf_tgt` behaves as before. It
+is there so an out-of-tree SPDK application can link it: `/opt/spdk` is a full
+build tree, so pointing `PKG_CONFIG_PATH` at `/opt/spdk/build/lib/pkgconfig`
+resolves `spdk_event_ublk` alongside the rest. The build asserts that.
 
 `--target-arch=corei7`: SPDK's `configure` defaults to `native`, compiling both
 SPDK and its bundled DPDK for whatever CPU did the build. The image then runs

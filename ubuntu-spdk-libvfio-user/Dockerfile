@@ -41,6 +41,10 @@ ENV DEBIAN_FRONTEND=noninteractive
 # libibverbs-dev/librdmacm-dev are what --with-rdma needs to find verbs. The
 # image is single stage, so they also leave the libibverbs/librdmacm runtime
 # libraries in place for nvmf_tgt to link against; no separate runtime install.
+#
+# liburing-dev is what --with-ublk needs: SPDK's ublk library drives the
+# kernel's ublk control device through io_uring, and configure refuses the
+# flag without the headers. pkgdep.sh does not install it unless asked.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     apt-get update && \
@@ -55,6 +59,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     libnuma-dev \
     librdmacm-dev \
     libssl-dev \
+    liburing-dev \
     meson \
     python3 \
     python3-configshell-fb \
@@ -217,11 +222,33 @@ RUN --mount=type=cache,target=/root/.cache/ccache,sharing=locked \
     PATH=/usr/lib/ccache:${PATH} ./configure \
         --with-vfio-user \
         --with-rdma \
+        --with-ublk \
         --without-nvme-cuse \
         --max-lcores=512 \
         --target-arch=corei7 && \
     PATH=/usr/lib/ccache:${PATH} make -j"$(nproc)" && \
     test -x "${SPDK_DIR}/build/bin/nvmf_tgt"
+
+# ublk is here for a consumer, not for this image: nothing below starts a ublk
+# server, and nvmf_tgt's behaviour as the fleet's vfio-user NVMe target is
+# unchanged. rocm-xio's xio-spdk-tgt is an out-of-tree SPDK application that
+# links SPDK's ublk module so the NVMe drive it owns stays visible as a
+# /dev/ublkbN block device. It copies /opt/spdk into its guest and links there,
+# which is why this stays a build tree and not an install prefix, and why the
+# image has to be on the same Ubuntu release as that guest.
+#
+# The pkg-config modules are the ones rocm-xio links, checked the way it finds
+# them -- with PKG_CONFIG_PATH at the tree's own pkgconfig directory and
+# nothing else. A module that only resolves with DPDK's directory added would
+# pass a looser check here and fail there.
+RUN set -eu; \
+    grep -qx 'CONFIG_UBLK?=y' "${SPDK_DIR}/mk/config.mk"; \
+    test -f "${SPDK_DIR}/build/lib/pkgconfig/spdk_event_ublk.pc"; \
+    for mod in spdk_event spdk_event_bdev spdk_event_ublk spdk_bdev_nvme \
+               spdk_bdev_malloc spdk_env_dpdk spdk_syslibs; do \
+        PKG_CONFIG_PATH="${SPDK_DIR}/build/lib/pkgconfig" \
+            pkg-config --exists --print-errors "${mod}"; \
+    done
 
 # The KV initiator: attach over vfio-user and drive a Store/Retrieve/Exist/
 # Delete/List round trip. Building it is what lets a KV fault be split into
@@ -268,7 +295,7 @@ RUN ln -sf "${SPDK_DIR}/build/bin/nvmf_tgt" /usr/local/bin/nvmf_tgt && \
   "libvfio_user_commit": "%s",\n\
   "libvfio_user_source": "%s",\n\
   "local_patches": [%s],\n\
-  "configure_flags": ["--with-vfio-user", "--with-rdma",\n\
+  "configure_flags": ["--with-vfio-user", "--with-rdma", "--with-ublk",\n\
                       "--without-nvme-cuse", "--max-lcores=512",\n\
                       "--target-arch=corei7"],\n\
   "pci_vendor_id": "0x1022",\n\
@@ -276,6 +303,7 @@ RUN ln -sf "${SPDK_DIR}/build/bin/nvmf_tgt" /usr/local/bin/nvmf_tgt && \
   "pci_vendor": "amd",\n\
   "rbd_enabled": false,\n\
   "rdma_enabled": true,\n\
+  "ublk_enabled": true,\n\
   "kv_bdev": "kvmalloc",\n\
   "kv_backends": ["mem"],\n\
   "kv_host": "vendored",\n\
