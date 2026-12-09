@@ -392,7 +392,31 @@ images:
     base: ubuntu-libvfio-user
     artifact: true
     vars:
-      rocm_ernic_commit: 277327c57e85db5559846ddd91561bbdd99bba9d
+      # The branch rocm_ernic_commit is on, for version-scrub.sh and the label.
+      # HEAD means the repository's default branch, which the scrub follows and
+      # rewrites the pin to. Anything else is reported and never rewritten:
+      # this names a personal branch, and without it the scrub would compare
+      # the pin against the default branch and move it *backwards*, off the
+      # fix. Set it back to HEAD when the commit below is upstream.
+      rocm_ernic_branch: users/stebates/dma-register-store-by-message
+      # 277327c, the default branch's head, plus one commit: "dma: send a
+      # register store to an unmappable DMA window as a message". The device
+      # reaches guest memory only by mapping it, so a window QEMU announces
+      # without a file descriptor -- with x-peer-mmio, the BAR of another
+      # device QEMU emulates itself -- failed every access with -EIO. A write
+      # of one, two, four or eight naturally aligned bytes to such a window is
+      # now sent to the client as VFIO_USER_DMA_WRITE with vfu_sgl_write().
+      # Reads and longer or unaligned writes there still fail, and mappable
+      # memory keeps the mapped path. Without x-peer-mmio nothing changes.
+      #
+      # The same change, for the same reason, as the one on rocjitsu's pin,
+      # and it pairs with the same QEMU: ubuntu-qemu-libvfio-user@peer-mmio.
+      #
+      # One caution the commit states itself: QEMU's client does not implement
+      # libvfio-user's twin_socket, so a store and a command from QEMU can
+      # cross on the one socket and end the session. It is reliable only when
+      # such stores are rare.
+      rocm_ernic_commit: 2bf1d1926404d0d9b5131db5a0b02e8a791f2c39
     build_args:
       ROCM_ERNIC_COMMIT: "{rocm_ernic_commit}"
     # This image links against libvfio-user, so that pin belongs in the tag:
@@ -400,6 +424,7 @@ images:
     variant: "ernic.{rocm_ernic_commit|short}-vfu.{libvfio_user_commit|short}"
     labels:
       "{ns}.ernic.commit": "{rocm_ernic_commit}"
+      "{ns}.ernic.branch": "{rocm_ernic_branch}"
       "{ns}.libvfio-user.commit": "{libvfio_user_commit}"
 
   ubuntu-rocm-rocjitsu:
@@ -419,8 +444,12 @@ images:
       # bdc4aea25 and d5927b503 and the branch deleted, so the old pin is not
       # an ancestor of anything that still exists. version-scrub.sh tracks
       # whichever branch this names.
+      #
+      # Not develop since 2026-12-08, and for one commit: see the last note
+      # beside rocjitsu_commit. It goes back to develop when that commit is
+      # upstream.
       rocjitsu_branch:
-        value: develop
+        value: users/stebates/rocjitsu-peer-register-store
         env: ROCM_ROCJITSU_BRANCH
       # A deliberate pin, not the branch head. version-scrub.sh reports when
       # develop has moved and does not rewrite this -- the same treatment the
@@ -577,8 +606,30 @@ images:
       # transport's mmap-only policy". The fix is a fallback to upstream's own
       # vfu_addr_to_sgl() and vfu_sgl_write() for fd-less regions. When that is
       # on a branch, this pin moves to it; no libvfio-user fork is involved.
+      #
+      # It is on a branch. Moved 2026-12-08, 899a53d -> c1beef0, to
+      # users/stebates/rocjitsu-peer-register-store: develop at 2ff0bc6, 43
+      # commits past 899a53d, plus one -- "[rocjitsu] Send a register store to
+      # a descriptorless DMA window as a message". A naturally aligned store of
+      # one, two, four or eight bytes, into a single window the library reports
+      # as unmappable, goes to the client as VFIO_USER_DMA_WRITE through
+      # vfu_addr_to_sgl() and vfu_sgl_write(). Everything else keeps its path:
+      # longer or unaligned transfers, every read, every mappable window, and a
+      # host served in a group, whose target grants still decide.
+      #
+      # That is what lets a GPU kernel ring the doorbell of a device rocjitsu
+      # does not serve and QEMU emulates itself, an NVMe controller for
+      # instance. It needs the client half: x-peer-mmio=on on the vfio-user-pci
+      # device, from ubuntu-qemu-libvfio-user@peer-mmio. The commit message
+      # names that QEMU by the SHA this file pins, 9ff9d82, so the two were
+      # written against each other; move them with that in mind.
+      #
+      # So this image is no longer unmodified develop, and the branch is a
+      # personal one that can be force-pushed, like the SDXI pin. Upstream's
+      # libvfio-user pin, ROCM_SDK_VERSION, the three behaviour markers and
+      # gfx1250_mi455x.json are all unchanged at c1beef0.
       rocjitsu_commit:
-        value: 899a53deba4b1e5fd8cc07e19d4e44eef24c6cdf
+        value: c1beef0dd46f92a1ddc00f5ad744413d777ccb04
         env: ROCM_ROCJITSU_COMMIT
       # The ROCm SDK whose amdclang++ compiles rocjitsu. Not a free choice: it
       # is ROCM_SDK_VERSION from upstream's

@@ -60,6 +60,15 @@ docker run --rm -v /run/ernic:/run/ernic \
 `libvfio_user_commit` inherited from `defaults.vars`. Both appear in the tag,
 so a build that differs only in a pin gets its own tag.
 
+`rocm_ernic_branch` says which branch that commit is on. It is a personal
+branch today, the default branch plus one commit: a write of one, two, four or
+eight aligned bytes to a DMA window that has no file descriptor is sent to the
+client as a message instead of failing. With `x-peer-mmio=on` on
+`ubuntu-qemu-libvfio-user@peer-mmio`, such a window is the BAR of another
+device QEMU emulates, so this is what lets the NIC write that device's
+registers. While the branch is not the default one, `scripts/version-scrub.sh`
+reports that it has moved and does not rewrite the pin.
+
 ## Variants
 
 None. The image is rocm-ernic built against the pinned upstream libvfio-user.
