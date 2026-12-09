@@ -228,6 +228,38 @@ main(int argc, char **argv)
 		goto out;
 	}
 
+	/* This controller must not claim to be multipath. Upstream SPDK sets
+	 * CMIC's multi-port and multi-controller bits and every namespace's
+	 * shared bit unconditionally; vfio-user-no-multipath.patch clears them for
+	 * the vfio-user transport, and this is the check that it did, read back
+	 * over the socket a guest uses. With them set, Linux attaches the disk
+	 * through a native-multipath head, which has no PCI device behind it. */
+	{
+		const struct spdk_nvme_ctrlr_data *cdata = spdk_nvme_ctrlr_get_data(ctx.ctrlr);
+
+		fprintf(stderr, "Identify Controller: cmic mports=%u mctrs=%u\n",
+			cdata->cmic.mports, cdata->cmic.mctrs);
+		if (cdata->cmic.mports || cdata->cmic.mctrs) {
+			fprintf(stderr, "FAIL: the controller advertises multipath\n");
+			goto detach;
+		}
+		for (nsid = spdk_nvme_ctrlr_get_first_active_ns(ctx.ctrlr); nsid != 0;
+		     nsid = spdk_nvme_ctrlr_get_next_active_ns(ctx.ctrlr, nsid)) {
+			struct spdk_nvme_ns *ns = spdk_nvme_ctrlr_get_ns(ctx.ctrlr, nsid);
+			const struct spdk_nvme_ns_data *nsdata = ns ? spdk_nvme_ns_get_data(ns) : NULL;
+
+			if (nsdata == NULL) {
+				continue;
+			}
+			fprintf(stderr, "Identify Namespace %u: nmic shrns=%u\n",
+				nsid, nsdata->nmic.shrns);
+			if (nsdata->nmic.shrns) {
+				fprintf(stderr, "FAIL: namespace %u is advertised as shared\n", nsid);
+				goto detach;
+			}
+		}
+	}
+
 	/* Find the first KV namespace. Picking it by CSI and not by NSID is what
 	 * makes this safe to run against a mixed controller: KV Store and
 	 * Retrieve are opcodes 01h and 02h, the same numbers as block Write and

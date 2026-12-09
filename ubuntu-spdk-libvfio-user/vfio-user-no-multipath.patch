@@ -1,0 +1,93 @@
+Stop a vfio-user controller advertising multipath.
+
+lib/nvmf/ctrlr.c answers Identify Controller with CMIC's multi-port and
+multi-controller bits set, and Identify Namespace with NMIC's shared bit set,
+unconditionally. That is right for NVMe over Fabrics, where a subsystem can be
+reached through more than one port and more than one controller. It is not
+true of a vfio-user controller, which is one PCI function behind one socket.
+
+It is not harmless either. Linux reads CMIC, and when the multi-controller bit
+is set it attaches the namespace through native NVMe multipath: the block
+device a guest sees is the multipath head, nvmeXnY with no PCI parent, and the
+per-path device is hidden. Anything that walks from the block device to the
+PCI device behind it finds nothing. amdgpu's AIS code (kfd_ais.c) does exactly
+that to set up hipFile's direct GPU-to-NVMe path, so with the fallback
+disabled hipFileWrite and hipFileRead fail with "No such device". The same
+guest passes when booted with nvme_core.multipath=N, which is what identified
+this.
+
+So for the vfio-user transport, and only for it, leave the two CMIC bits clear
+and report namespaces as not shared. Every other transport is untouched: this
+image also builds the RDMA and TCP targets, and multipath is legitimate there.
+ANA reporting is a separate, opt-in subsystem option and is not changed.
+
+The four sites are the Identify Controller data, the NVM Identify Namespace
+data (set in ctrlr_bdev.c and cleared here, where the controller is in hand),
+and both returns of the I/O-command-set-independent Identify Namespace.
+
+There is no RPC or configure option for any of this, which is why it is a
+source patch. It belongs upstream; until it is there, kv-host reads the bits
+back over the socket and fails the image build if they are set.
+
+--- a/lib/nvmf/ctrlr.c
++++ b/lib/nvmf/ctrlr.c
+@@ -3345,6 +3345,17 @@
+ 	return ns;
+ }
+ 
++/* A vfio-user controller is one PCI function behind one socket: there is no
++ * second port and no second controller for a host to reach the subsystem
++ * through. Advertising multipath there only makes Linux attach the namespace
++ * through a native-multipath head, which has no PCI parent.
++ */
++static bool
++nvmf_ctrlr_is_single_path(struct spdk_nvmf_ctrlr *ctrlr)
++{
++	return ctrlr->admin_qpair->transport->ops->type == SPDK_NVME_TRANSPORT_VFIOUSER;
++}
++
+ static struct spdk_nvmf_ns *
+ nvmf_ctrlr_identify_ns(struct spdk_nvmf_ctrlr *ctrlr,
+ 		       struct spdk_nvme_cmd *cmd,
+@@ -3380,6 +3391,10 @@
+ 
+ 	assert(ctrlr->admin_qpair);
+ 
++	if (nvmf_ctrlr_is_single_path(ctrlr)) {
++		nsdata->nmic.shrns = 0;
++	}
++
+ 	if (subsystem->opts.ana_reporting) {
+ 		assert(ns->anagrpid - 1 < subsystem->max_nsid);
+ 		nsdata->anagrpid = ns->anagrpid;
+@@ -3561,8 +3576,10 @@
+ 	cdata->kas = ctrlr->cdata.kas;
+ 
+ 	cdata->rab = 6;
+-	cdata->cmic.mports = 1;
+-	cdata->cmic.mctrs = 1;
++	if (!nvmf_ctrlr_is_single_path(ctrlr)) {
++		cdata->cmic.mports = 1;
++		cdata->cmic.mctrs = 1;
++	}
+ 	cdata->oaes.ns_attribute_notices = 1;
+ 	cdata->ctratt.hids = 1;
+ 	/* We do not have any actual limitation to the number of abort commands.
+@@ -3843,7 +3860,7 @@
+ 	 * that are common for the controller.
+ 	 */
+ 	if (ctrlr->cdata.oacs.nms && cmd->nsid == SPDK_NVME_GLOBAL_NS_TAG) {
+-		nsdata->nmic.shrns = 1;
++		nsdata->nmic.shrns = !nvmf_ctrlr_is_single_path(ctrlr);
+ 		return SPDK_NVMF_REQUEST_EXEC_STATUS_COMPLETE;
+ 	}
+ 
+@@ -3857,7 +3874,7 @@
+ 		return SPDK_NVMF_REQUEST_EXEC_STATUS_COMPLETE;
+ 	}
+ 
+-	nsdata->nmic.shrns = 1;
++	nsdata->nmic.shrns = !nvmf_ctrlr_is_single_path(ctrlr);
+ 	nsdata->rescap = nvmf_ns_get_rescap(ns);
+ 
+ 	nsdata->anagrpid = ns->anagrpid;

@@ -423,6 +423,16 @@ vfio-user transport used its own vendor ID rather than squat on a real NVMe
 vendor's. There is no RPC or `configure` option to change it, which is why this
 is `pci-vendor-amd.patch` rather than an entrypoint argument.
 
+It also does **not advertise multipath**, where stock SPDK does.
+[`vfio-user-no-multipath.patch`](vfio-user-no-multipath.patch) clears the
+multi-port and multi-controller bits in Identify Controller and the shared bit
+in Identify Namespace, for the vfio-user transport only. With them set, Linux
+attaches the disk through a native NVMe multipath head that has no PCI device
+behind it, and anything that walks from the block device to the PCI device
+fails -- the `amdgpu` driver does that for its direct GPU-to-NVMe path. A
+vfio-user controller is one PCI function behind one socket, so the bits were
+never true of it. `kv-smoke` reads them back and fails if they are set.
+
 Every other device this repository serves over vfio-user models an AMD part --
 `rocm-ernic` a NIC, `rocm-rocjitsu` a GPU, `rocm-sdxi` a data mover -- and in a
 mixed stack such as qemu-minimal's `xio` flavour, which runs several of these
