@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "label": "${{ matrix.target.key }}",
+  "message": "not rebuilt",
+  "color": "lightgrey"
+}
