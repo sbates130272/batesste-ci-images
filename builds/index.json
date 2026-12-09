@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "generated": "2026-12-09T00:52:08.880131+00:00",
-  "run_url": "https://github.com/sbates130272/batesste-ci-images/actions/runs/48195378525",
-  "sha": "8d3769841b5f343c1ffd0fbfbde7d0b7b035ed5f",
+  "generated": "2026-12-09T13:32:55.416977+00:00",
+  "run_url": "https://github.com/sbates130272/batesste-ci-images/actions/runs/48307666626",
+  "sha": "027be9a71ded5bc85e82f02b726ee2310b06dfe9",
   "badges": [
     "build-base-images",
     "build-ubuntu-cuda-rocm",
@@ -11,15 +11,11 @@
     "build-ubuntu-kernel-build",
     "build-ubuntu-qemu-libvfio-user",
     "build-ubuntu-qemu-libvfio-user-peer-mmio",
-    "build-ubuntu-qemu-libvfio-user-sbates-fork",
     "build-ubuntu-rocm-ernic",
-    "build-ubuntu-rocm-ernic-sbates-fork",
     "build-ubuntu-rocm-nixl",
     "build-ubuntu-rocm-rocjitsu",
-    "build-ubuntu-rocm-rocjitsu-sbates-fork",
     "build-ubuntu-rocm-sdxi",
     "build-ubuntu-spdk-libvfio-user",
-    "build-ubuntu-spdk-libvfio-user-sbates-fork",
     "build-ubuntu-vfu-doorbell"
   ]
 }
