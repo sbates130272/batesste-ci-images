@@ -192,13 +192,28 @@ if check_nonempty "$QEMU_MINIMAL_LATEST" "qemu-minimal HEAD" \
 fi
 
 echo "==> Fetching latest ROCM_ERNIC HEAD..."
+# The branch comes from the pin. HEAD is the default branch, followed and
+# rewritten as it always was. Any other branch is a personal one carrying work
+# that is not upstream yet, so it is reported and left alone: rewriting it
+# would take a force-pushed tip nobody has looked at, and comparing the pin
+# with the default branch instead -- which is what this did before the pin
+# could name a branch -- would move it backwards, off the fix it is there for.
+#
+# `|| true` for the reason the rocjitsu fetch has it: a deleted branch answers
+# 422 and would otherwise end the scrub here.
+ERNIC_BRANCH=$(current_pin ubuntu-rocm-ernic rocm_ernic_branch)
 ERNIC_LATEST=$(gh_curl \
-    "https://api.github.com/repos/ROCm/rocm-ernic/commits/HEAD" \
-    | jq -r '.sha')
+    "https://api.github.com/repos/ROCm/rocm-ernic/commits/${ERNIC_BRANCH}" \
+    | jq -r '.sha' || true)
 ERNIC_CURRENT=$(current_pin ubuntu-rocm-ernic rocm_ernic_commit)
-echo "    current: $ERNIC_CURRENT  latest: $ERNIC_LATEST"
+echo "    current: $ERNIC_CURRENT  latest: $ERNIC_LATEST  (branch: $ERNIC_BRANCH)"
 if check_nonempty "$ERNIC_LATEST" "ROCM_ERNIC HEAD" && [[ "$ERNIC_CURRENT" != "$ERNIC_LATEST" ]]; then
-    replace_in_yaml "$ERNIC_CURRENT" "$ERNIC_LATEST"
+    if [[ "$ERNIC_BRANCH" == "HEAD" ]]; then
+        replace_in_yaml "$ERNIC_CURRENT" "$ERNIC_LATEST"
+    else
+        echo "    note: ${ERNIC_BRANCH} has moved to ${ERNIC_LATEST:0:7}." \
+             "Pinned deliberately -- bump it by hand."
+    fi
 fi
 
 echo "==> Fetching latest ROCJITSU HEAD..."

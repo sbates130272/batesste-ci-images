@@ -70,7 +70,8 @@ stage to prove that.
 
 ## Local patches
 
-None. The tree is built unmodified, and `local_patches` is `[]`.
+None from this repo, and `local_patches` is `[]`. The pinned branch is `develop`
+plus one commit; see [Pin](#pin).
 
 `*.patch` files in `patches/` are applied in order if needed, skipped if the
 pinned tree already has them, and fail the build if neither. Carrying one
@@ -442,20 +443,23 @@ now that the pin tracks a force-pushed branch:
 
 ## Pin
 
-`rocjitsu_commit` in [`images.yml`](../images.yml), on `develop`. It followed
-`users/agutierr/gfx1250-vfio-compute-6` while the vfio-user compute path
-existed only there; that stack was squashed onto `develop` as `bdc4aea25` and
-`d5927b503` and the branch deleted.
+`rocjitsu_commit` in [`images.yml`](../images.yml), on
+`users/stebates/rocjitsu-peer-register-store`: `develop` plus one commit, which
+sends a register store to a peer device as a message when QEMU announced that
+device's BAR without a file descriptor. That is what lets a GPU kernel ring the
+doorbell of a device QEMU emulates itself, an NVMe controller for instance, and
+it needs `x-peer-mmio=on` from `ubuntu-qemu-libvfio-user@peer-mmio`. The pin
+returns to `develop` when that commit is upstream.
 
 The pin is deliberate, not the branch head: `scripts/version-scrub.sh` reports
-that `develop` has moved and leaves it alone. Move `rocjitsu_rocm_sdk_version`
+that the branch has moved and leaves it alone. Move `rocjitsu_rocm_sdk_version`
 with it if upstream's workflow has, and re-prove a bump against a guest before
 a consumer takes it, per [Verifying an image](#verifying-an-image).
 
 ## Variants
 
-None. The image is `develop`, built unmodified, with libvfio-user as upstream's
-own cmake pins it: `nutanix/libvfio-user` at `5b9c722`.
+None. libvfio-user is as upstream's own cmake pins it: `nutanix/libvfio-user`
+at `5b9c722`.
 
 `libvfio_user_override_repo` and `libvfio_user_override_commit` in
 [images.yml](../images.yml) can point the build at another libvfio-user: empty
@@ -467,15 +471,13 @@ and asserts that it took. Nothing sets them today.
 There was an `sbates-fork` variant that did: a rocjitsu branch calling
 `vfu_setup_host_doorbell_cb()` and `vfu_mmio_write()`, built against a
 libvfio-user fork. It was removed on 2026-12-08 with that fork; its published
-tags remain on Docker Hub. The replacement is not here yet. Unmodified
-`develop` reaches guest addresses only through memory-mapped DMA regions, so it cannot
-write a peer device's registers when QEMU's `x-peer-mmio` announces them
-without a file descriptor; a fallback to upstream's `vfu_addr_to_sgl()` and
-`vfu_sgl_write()` fixes that, and the pin moves to it when it is on a branch.
+tags remain on Docker Hub. Its replacement is the pinned branch described
+under [Pin](#pin), which uses upstream's `vfu_addr_to_sgl()` and
+`vfu_sgl_write()` and needs no fork of libvfio-user.
 
 ## Tags
 
-The tag variant is the abbreviated commit, for example `rocjitsu.899a53d`. The
+The tag variant is the abbreviated commit, for example `rocjitsu.c1beef0`. The
 full tag also carries `g<sha7>` of this repository, so a change to the wrapper
 or the Dockerfile moves the tag even when the upstream pin has not. See the
 repository [README](../README.md) for the full tag scheme.
