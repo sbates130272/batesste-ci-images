@@ -210,6 +210,22 @@ COPY ubuntu-spdk-libvfio-user/pci-vendor-amd.patch /build/pci-vendor-amd.patch
 COPY ubuntu-spdk-libvfio-user/vfio-user-kv-length.patch \
      /build/vfio-user-kv-length.patch
 
+# Stop the vfio-user controller advertising multipath. Upstream sets CMIC's
+# multi-port and multi-controller bits and every namespace's shared bit
+# unconditionally, which is right for fabrics and untrue of one PCI function
+# behind one socket. Linux then attaches the disk through a native-multipath
+# head with no PCI parent, and amdgpu's AIS code, which walks from the block
+# device to the PCI device, fails hipFile's direct GPU-to-NVMe path with "No
+# such device". See the patch header.
+#
+# Unconditional, like the two above, and scoped to the vfio-user transport
+# inside the patch, so the RDMA and TCP targets this image also builds are
+# untouched. Nothing here greps for it: kv-host reads the bits back over the
+# socket in the probe at the end of this file, which is the form of the check
+# that still means something after spdk_commit moves.
+COPY ubuntu-spdk-libvfio-user/vfio-user-no-multipath.patch \
+     /build/vfio-user-no-multipath.patch
+
 # hadolint ignore=DL3003
 RUN --mount=type=cache,target=/root/.cache/ccache,sharing=locked \
     cd "${SPDK_DIR}" && \
@@ -217,7 +233,8 @@ RUN --mount=type=cache,target=/root/.cache/ccache,sharing=locked \
     ! grep -q SPDK_PCI_VID_NUTANIX lib/nvmf/vfio_user.c && \
     test "$(grep -c SPDK_PCI_VID_AMD lib/nvmf/vfio_user.c)" = 3 && \
     git apply /build/vfio-user-kv-length.patch && \
-    printf '"pci-vendor-amd.patch", "vfio-user-kv-length.patch"' \
+    git apply /build/vfio-user-no-multipath.patch && \
+    printf '"pci-vendor-amd.patch", "vfio-user-kv-length.patch", "vfio-user-no-multipath.patch"' \
         > /build/local-patches.txt && \
     PATH=/usr/lib/ccache:${PATH} ./configure \
         --with-vfio-user \
@@ -304,6 +321,7 @@ RUN ln -sf "${SPDK_DIR}/build/bin/nvmf_tgt" /usr/local/bin/nvmf_tgt && \
   "rbd_enabled": false,\n\
   "rdma_enabled": true,\n\
   "ublk_enabled": true,\n\
+  "vfio_user_multipath": false,\n\
   "kv_bdev": "kvmalloc",\n\
   "kv_backends": ["mem"],\n\
   "kv_host": "vendored",\n\
