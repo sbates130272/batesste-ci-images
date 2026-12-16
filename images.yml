@@ -939,6 +939,18 @@ images:
       # vfu_setup_device_dma() takes a max_regions argument on master only, and
       # taking it is what retired vfu-max-dma-regions.patch. version-scrub.sh
       # follows whichever branch spdk_branch names, so this moves with master.
+      #
+      # No release can hold this pin yet. Asked again on 2026-12-16: v26.09 is
+      # the newest tag, the pin is 200-odd commits past it, and v26.09.x has no
+      # backports -- one commit, the version bump -- so it has the older
+      # libvfio-user submodule too. The first release ref that works is v27.01.
+      # v27.01-pre is not one: it only marks where that cycle opened. Moving to
+      # a tag also means a variant that does not abbreviate it, the way
+      # ubuntu-qemu-libvfio-user's does.
+      #
+      # Moved 2026-12-16, 5e718ba -> 93d7b81: four commits, none in lib/nvmf, so
+      # the three patches apply to the same text. The one with weight is the
+      # DPDK submodule moving to 26.07.
       spdk_repo:
         value: https://github.com/spdk/spdk.git
         env: SPDK_REPO
@@ -946,7 +958,7 @@ images:
         value: master
         env: SPDK_BRANCH
       spdk_commit:
-        value: 5e718baec525c8da03c4469cf1d55464fc580927
+        value: 93d7b8145d51751de5cb5f370ff3d350cc3b875e
         env: SPDK_COMMIT
       # Empty means "use the submodule", which is the default and the whole
       # reason this image does not layer on ubuntu-libvfio-user. Setting both

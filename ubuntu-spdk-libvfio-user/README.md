@@ -503,6 +503,6 @@ Hub; nothing builds new ones.
 
 ## Tags
 
-The tag variant is the abbreviated SPDK commit, for example `spdk.5e718ba`. The
+The tag variant is the abbreviated SPDK commit, for example `spdk.93d7b81`. The
 libvfio-user commit is not in it: the submodule SHA is not knowable until build
 time. See the repository [README](../README.md) for the full tag scheme.
