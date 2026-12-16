@@ -576,35 +576,90 @@ echo "==> Checking the pinned guest qcow2..."
 # against server images it pins by tag, so a newer guest is only safe to take
 # once the images it was qualified against are the ones released from here.
 GUEST_QCOW2=$(current_pin ubuntu-qemu-libvfio-user guest_qcow2)
+# The pin may name the GHCR mirror of the repository qemu-minimal publishes to
+# on Docker Hub; the repository has the same name on both. Two questions, asked
+# of different registries. "Is the pinned tag there" is asked of the one the
+# pin names, because that is what the compose test pulls. "Is there a newer
+# guest" is asked of Docker Hub, because that is where one appears first.
+GUEST_REGISTRY=docker.io
 GUEST_REPO=${GUEST_QCOW2#docker.io/}
+if [[ "$GUEST_QCOW2" == ghcr.io/* ]]; then
+    GUEST_REGISTRY=ghcr.io
+    GUEST_REPO=${GUEST_QCOW2#ghcr.io/}
+fi
 GUEST_TAG=${GUEST_REPO##*:}
 GUEST_REPO=${GUEST_REPO%:*}
 echo "    current: $GUEST_QCOW2"
+
+# The HTTP status $1 answers for tag $3 of repository $2, with no credentials.
+# Docker Hub is asked through its web API, which costs no pull. GHCR has no
+# such API, so it is asked for the manifest's headers under an anonymous token.
+guest_tag_status() {
+    local registry=$1 repo=$2 tag=$3 token
+    if [[ "$registry" == ghcr.io ]]; then
+        token=$(curl -fsS --max-time 30 \
+            "https://ghcr.io/token?service=ghcr.io&scope=repository:${repo}:pull" \
+            2>/dev/null | jq -r '.token // empty') || token=""
+        curl -sS --max-time 30 -o /dev/null -w '%{http_code}' -I \
+            -H "Authorization: Bearer ${token}" \
+            -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
+            -H 'Accept: application/vnd.oci.image.index.v1+json' \
+            -H 'Accept: application/vnd.docker.distribution.manifest.v2+json' \
+            "https://ghcr.io/v2/${repo}/manifests/${tag}" 2>/dev/null
+    else
+        curl -sS --max-time 30 -o /dev/null -w '%{http_code}' \
+            "https://hub.docker.com/v2/repositories/${repo}/tags/${tag}" \
+            2>/dev/null
+    fi
+}
+
 # On the status code, not curl's exit status: a timeout or a rate limit is not
 # a missing tag, and reporting it as one sends someone off to repin a guest
 # that is there.
-GUEST_HTTP=$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' \
-    "https://hub.docker.com/v2/repositories/${GUEST_REPO}/tags/${GUEST_TAG}" \
-    2>/dev/null) || GUEST_HTTP=000
+GUEST_HTTP=$(guest_tag_status "$GUEST_REGISTRY" "$GUEST_REPO" "$GUEST_TAG") \
+    || GUEST_HTTP=000
 case "$GUEST_HTTP" in
     200) ;;
     404)
-        echo "  WARNING: guest_qcow2 names ${GUEST_REPO}:${GUEST_TAG}, which Docker" \
-             "Hub does not serve. The compose smoke test cannot pull it."
+        echo "  WARNING: guest_qcow2 names ${GUEST_REPO}:${GUEST_TAG}, which" \
+             "${GUEST_REGISTRY} does not serve. The compose smoke test cannot" \
+             "pull it."
+        # The one way this happens with nothing wrong: the guest is newer than
+        # the last run of the Registry Mirror workflow.
+        if [[ "$GUEST_REGISTRY" == ghcr.io ]]; then
+            HUB_HTTP=$(guest_tag_status docker.io "$GUEST_REPO" "$GUEST_TAG") \
+                || HUB_HTTP=000
+            if [[ "$HUB_HTTP" == 200 ]]; then
+                echo "    Docker Hub has it, so the mirror is behind:" \
+                     "gh workflow run batesste-ci-images-registry-mirror.yml"
+            fi
+        fi
         ;;
     *)
-        echo "    note: could not check ${GUEST_REPO}:${GUEST_TAG} on Docker Hub" \
-             "(HTTP ${GUEST_HTTP}); not a statement about the tag."
+        echo "    note: could not check ${GUEST_REPO}:${GUEST_TAG} on" \
+             "${GUEST_REGISTRY} (HTTP ${GUEST_HTTP}); not a statement about" \
+             "the tag."
         ;;
 esac
+# The repository holds more than one image, each under tags that begin with
+# its name (rocm-golden-<date>.g<sha7>, rocm-golden-dma-buf-<date>.g<sha7>), so
+# "newest" means newest of the image the pin names. Anchoring on the name plus
+# the dated shape is what keeps rocm-golden from being offered a
+# rocm-golden-dma-buf tag, which starts with the same letters.
+GUEST_IMAGE=""
+if [[ "$GUEST_TAG" =~ ^(.+-)[0-9]{8}\.g[0-9a-f]{7}$ ]]; then
+    GUEST_IMAGE=${BASH_REMATCH[1]}
+fi
 GUEST_NEWEST=$(curl -fsS --max-time 30 \
     "https://hub.docker.com/v2/repositories/${GUEST_REPO}/tags?page_size=100" 2>/dev/null \
-    | jq -r '[.results[] | select(.name | test("^[0-9]{8}\\.g[0-9a-f]{7}$"))]
-             | sort_by(.last_updated) | last | .name // empty' \
+    | jq -r --arg image "$GUEST_IMAGE" \
+        '[.results[] | select(.name | test("^" + $image + "[0-9]{8}\\.g[0-9a-f]{7}$"))]
+         | sort_by(.last_updated) | last | .name // empty' \
     || true)
 if [[ -n "$GUEST_NEWEST" && "$GUEST_NEWEST" != "$GUEST_TAG" ]]; then
-    echo "    note: ${GUEST_REPO} has published ${GUEST_NEWEST}. Take it by" \
-         "hand, after checking which server images it was qualified against."
+    echo "    note: ${GUEST_REPO} has published ${GUEST_NEWEST} on Docker Hub." \
+         "Take it by hand, after checking which server images it was" \
+         "qualified against."
 fi
 
 if [[ "$changed" -eq 0 ]]; then

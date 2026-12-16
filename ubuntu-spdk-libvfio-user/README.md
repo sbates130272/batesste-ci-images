@@ -382,10 +382,10 @@ guest first, where `VM_NAME` matches its `vm-info.json` (`rocm-golden`), since
 the entrypoint looks for `/output/${VM_NAME}.qcow2`:
 
 ```bash
-REPO=docker.io/sbates130272/qemu-tool-rocm-golden
+REPO=ghcr.io/sbates130272/qemu-tool-qcow-images
 mkdir -p vm
-oras pull "$REPO:latest" -o vm && zstd -d --long=27 --rm vm/*.qcow2.zst
-oras pull "$REPO@$(oras discover --format json "$REPO:latest" \
+oras pull "$REPO:rocm-golden-latest" -o vm && zstd -d --long=27 --rm vm/*.qcow2.zst
+oras pull "$REPO@$(oras discover --format json "$REPO:rocm-golden-latest" \
   | jq -r '.referrers[0].digest')" -o vm && chmod 600 vm/id_rsa
 ```
 

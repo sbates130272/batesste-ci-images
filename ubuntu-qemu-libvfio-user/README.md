@@ -52,7 +52,10 @@ guest.
   it uses the image's own Python and fetches none, and `UV_TOOL_DIR=/opt/uv-tools`
   with `UV_TOOL_BIN_DIR=/usr/local/bin`, so `uv tool install` lands on `PATH`.
   It runs as an unprivileged user with no home directory; the build asserts
-  that. `pipx` is still installed alongside it.
+  that. qemu-minimal's workflows, from 4.0.0, install qemu-tool in this image
+  with `uv tool install` and count on both variables, so like the Docker CLI
+  they are part of this image's published contract. `pipx` is still installed
+  alongside it.
 - **`pip3`** (`python3-pip`), so a consumer job does not have to `apt-get
   install` it itself. Installed `--no-install-recommends`, which is
   load-bearing: pip recommends `python3-dev`, which drags in `libexpat1-dev`
@@ -71,11 +74,11 @@ Fetch a guest and boot it. The disk is a bare OCI artifact, so no container
 runtime is needed to pull one:
 
 ```bash
-REPO=docker.io/sbates130272/qemu-tool-rocm-golden
+REPO=ghcr.io/sbates130272/qemu-tool-qcow-images
 mkdir vm && cd vm
-oras pull "$REPO:latest" && zstd -d --long=27 --rm ./*.qcow2.zst
+oras pull "$REPO:rocm-golden-latest" && zstd -d --long=27 --rm ./*.qcow2.zst
 # vm-info.json and the SSH keypair ride in a referrer, not in the artifact:
-oras pull "$REPO@$(oras discover --format json "$REPO:latest" \
+oras pull "$REPO@$(oras discover --format json "$REPO:rocm-golden-latest" \
     | jq -r '.referrers[0].digest')" && chmod 600 id_rsa
 docker run -v "$PWD:/output" ...   # rw: QEMU opens the disk rw
 ```
@@ -101,6 +104,18 @@ emulated device can write the registers of another, a doorbell for instance. The
 BARs are announced without a file descriptor: the server reaches them with
 `DMA_READ` and `DMA_WRITE` messages, which QEMU performs as MMIO on the target.
 It is off by default and applies to the one device it is set on.
+
+Two limits, both found by qemu-minimal's xio lane on the `20261209.gf1eefd7`
+images:
+
+- A device's *own* BARs are never announced to it, so a server cannot store
+  to its own registers this way. rocjitsu ringing its own SDMA doorbell is the
+  case that hangs; see
+  [qemu-minimal#278](https://github.com/sbates130272/qemu-minimal/issues/278).
+- QEMU's NVMe device has shadow doorbells on by default and then ignores a
+  store to BAR0, so a doorbell rung by a peer does nothing. The fleet that
+  passes sets `-global nvme.dbcs=off`, `-global nvme.ioeventfd=off` and
+  `-global vfio-user-pci.x-no-posted-writes=on`.
 
 The fork branch is rebased as the series is reworked, so the variant pins a
 SHA rather than the branch. Bumping it means editing `qemu_commit` in
