@@ -765,6 +765,39 @@ secret has to be rotated to a delete-scoped PAT first.
 
 The policy itself lives in `images.yml`; see [images.yml](#imagesyml).
 
+### 1e. The GHCR Mirror
+
+Everything published to Docker Hub is also on GHCR, under the same repository
+name and tags and at the same digests, for anyone Docker Hub is rate-limiting:
+
+```bash
+docker pull ghcr.io/sbates130272/batesste-ci-images-ubuntu-rocm-ernic:latest
+```
+
+Docker Hub stays the source. `build --push`, `describe` and `prune` talk only
+to it, and the
+[Registry Mirror workflow](.github/workflows/batesste-ci-images-registry-mirror.yml)
+copies across once a day, by digest, whatever has been pushed since its floor
+date. A build is therefore on GHCR within a day of being published, not at
+once. To bring one over sooner:
+
+```bash
+gh workflow run batesste-ci-images-registry-mirror.yml
+```
+
+The workflow also mirrors two repositories this project does not publish: the
+guest, `qemu-tool-qcow-images`, and the kernel packages,
+`batesste-ci-images-linux-golden-kernel`.
+
+To see what differs without copying anything, from a checkout:
+
+```bash
+scripts/registry-mirror.sh --dry-run --namespace sbates130272 \
+    --since 2026-12-09 batesste-ci-images-ubuntu-base
+```
+
+The mirror only adds. A tag pruned from Docker Hub stays on GHCR.
+
 ### 2. Configure Environment Variables
 
 Some images may require environment configuration. Copy the example

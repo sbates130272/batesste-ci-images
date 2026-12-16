@@ -1,0 +1,148 @@
+name: batesste-ci-images - Registry Mirror
+
+# Copies what this project publishes on Docker Hub to GHCR, so a consumer that
+# Docker Hub is rate-limiting can pull the same digests from
+# ghcr.io/<owner>/<same repository name>.
+#
+# A copy after the fact rather than a second push at publish time, for two
+# reasons. Images reach Docker Hub two ways -- the Release workflow, and a
+# `ci-images-tool.py build --push` from a Slurm node -- and this covers both
+# without either knowing GHCR exists. And it settles visibility: a package
+# first pushed with a personal token is created private, and GitHub has no API
+# to make it public, only its settings page; one created by this workflow's
+# token inherits this repository's visibility.
+#
+# Daily, and close to free on a day nothing was published. The compare step
+# reads Docker Hub's tag listing and asks GHCR for descriptors, which needs no
+# credentials and costs no pull, and every step after it is skipped unless it
+# found a difference.
+#
+# What it does not do is delete. A tag `ci-images-tool.py prune` removes from
+# Docker Hub stays on GHCR.
+
+on:
+  schedule:
+    - cron: '23 5 * * *'
+  workflow_dispatch:
+    inputs:
+      since:
+        description: >-
+          Mirror tags pushed on or after this date, YYYY-MM-DD. Empty uses
+          the floor set in the workflow.
+        required: false
+        type: string
+      dry_run:
+        description: Report what differs and copy nothing.
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  # The Docker Hub account and the GitHub owner share a name, so one value is
+  # the namespace on both sides.
+  NAMESPACE: ${{ github.repository_owner }}
+  REGISTRY_IMAGE: batesste-ci-images
+  # A floor, not a window: everything pushed since the day the mirror was
+  # seeded by hand. Without one the first run would copy every build Docker
+  # Hub still holds, and each build of the CUDA images is 14 GB of layers
+  # nothing pulls any more. Being a fixed date, a week of failed runs loses
+  # nothing; the next good one catches up.
+  SINCE: '2026-12-09'
+  # Published by other repositories, and mirrored from here so there is one
+  # mechanism and one place to look: the guest qcow2s come from qemu-minimal
+  # and the kernel packages from kernel-tools. Both are ORAS artifacts, and a
+  # guest's vm-info.json and SSH keypair ride in a referrer, which is why the
+  # script copies with -r.
+  #
+  # Their GHCR packages are linked to those repositories, not this one, so
+  # this workflow's token can only write to them once each package's settings
+  # grant this repository write access under "Manage Actions access".
+  EXTRA_REPOSITORIES: >-
+    qemu-tool-qcow-images
+    batesste-ci-images-linux-golden-kernel
+
+jobs:
+  mirror:
+    name: Mirror Docker Hub To GHCR
+    runs-on: ubuntu-26.04
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+          cache: pip
+
+      - name: Install tool dependencies
+        run: pip install -r requirements.txt
+
+      # The version ubuntu-qemu-libvfio-user carries, which is the one the
+      # guests are published and pulled with.
+      - name: Set up ORAS
+        uses: oras-project/setup-oras@v2.0.4
+        with:
+          version: 1.3.4
+
+      # The image repositories come from images.yml, so an image added there
+      # is mirrored without anyone remembering to edit this file.
+      - name: List the repositories to mirror
+        id: repos
+        env:
+          SINCE_INPUT: ${{ inputs.since }}
+        run: |
+          IMAGES=$(./ci-images-tool.py targets --json \
+            | jq -r --arg p "$REGISTRY_IMAGE" '.[] | "\($p)-\(.scope)"' \
+            | tr '\n' ' ')
+          echo "list=${IMAGES}${EXTRA_REPOSITORIES}" >> "$GITHUB_OUTPUT"
+          echo "since=${SINCE_INPUT:-$SINCE}" >> "$GITHUB_OUTPUT"
+
+      - name: Compare Docker Hub with GHCR
+        id: plan
+        env:
+          REPOSITORIES: ${{ steps.repos.outputs.list }}
+          SINCE_DATE: ${{ steps.repos.outputs.since }}
+        run: |
+          read -ra REPOS <<< "$REPOSITORIES"
+          scripts/registry-mirror.sh --dry-run --namespace "$NAMESPACE" \
+            --since "$SINCE_DATE" "${REPOS[@]}"
+
+      # Authenticated, so the copy's pulls are not counted against the
+      # anonymous limit of an address this runner shares with everyone else.
+      - name: Log in to Docker Hub
+        if: steps.plan.outputs.pending != '0' && !inputs.dry_run
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Log in to GHCR
+        if: steps.plan.outputs.pending != '0' && !inputs.dry_run
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      # Compares again rather than taking the plan step's answer: that costs
+      # seconds, and it copies what Docker Hub has now, not what it had then.
+      - name: Copy what differs
+        if: steps.plan.outputs.pending != '0' && !inputs.dry_run
+        env:
+          REPOSITORIES: ${{ steps.repos.outputs.list }}
+          SINCE_DATE: ${{ steps.repos.outputs.since }}
+        run: |
+          read -ra REPOS <<< "$REPOSITORIES"
+          scripts/registry-mirror.sh --namespace "$NAMESPACE" \
+            --since "$SINCE_DATE" "${REPOS[@]}"
