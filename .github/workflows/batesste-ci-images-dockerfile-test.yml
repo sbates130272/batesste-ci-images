@@ -1188,7 +1188,7 @@ jobs:
       # a floating @v2 would still let a future release change behaviour
       # under a green check.
       - name: Boot the fleet and check the guest sees its devices
-        uses: sbates130272/qemu-tool-action@v2.2.0
+        uses: sbates130272/qemu-tool-action@v2.4.0
         with:
           operation: up
           qemu-tool-ref: ${{ needs.discover-images.outputs.qemu_minimal_commit }}
