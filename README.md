@@ -42,7 +42,7 @@ carries is pinned in qemu-minimal, which builds it; see
 [![ROCm-ERNIC 2bf1d19](https://img.shields.io/badge/ROCm--ERNIC-2bf1d19-006F62)](https://github.com/ROCm/rocm-ernic/commit/2bf1d1926404d0d9b5131db5a0b02e8a791f2c39)
 [![Rocjitsu c1beef0](https://img.shields.io/badge/Rocjitsu-c1beef0-006F62)](https://github.com/ROCm/rocm-systems/commit/c1beef0dd46f92a1ddc00f5ad744413d777ccb04)
 [![SDXI fc99487](https://img.shields.io/badge/SDXI-fc99487-006F62)](https://github.com/ROCm/rocm-systems/commit/fc99487b8e7a46e58624b6e4a2d94c639763b680)
-[![SPDK 5e718ba](https://img.shields.io/badge/SPDK-5e718ba-00A3E0)](https://github.com/spdk/spdk/commit/5e718baec525c8da03c4469cf1d55464fc580927)
+[![SPDK 93d7b81](https://img.shields.io/badge/SPDK-93d7b81-00A3E0)](https://github.com/spdk/spdk/commit/93d7b8145d51751de5cb5f370ff3d350cc3b875e)
 [![Fio d2dcd7e](https://img.shields.io/badge/Fio-d2dcd7e-4B8BBE)](https://github.com/axboe/fio/commit/d2dcd7e053d1902d2420f151c83990e6acdd9f8c)
 [![UCX 221bb2a](https://img.shields.io/badge/UCX-221bb2a-4B8BBE)](https://github.com/openucx/ucx/commit/221bb2a2f70539f9e51bca4a5bff1d88249e2bca)
 [![Etcd-Cpp-Apiv3 7c6e714](https://img.shields.io/badge/Etcd--Cpp--Apiv3-7c6e714-419EDA)](https://github.com/etcd-cpp-apiv3/etcd-cpp-apiv3/commit/7c6e714f188f9576e25e0350cac4181139eec23e)
@@ -1244,27 +1244,43 @@ details.
 
 ### Guest VM image
 
-This repository builds no guest. The one guest VM image, `rocm-golden`, is
+This repository builds no guest. The guest VM image, `rocm-golden`, is
 baked, qualified and published by
 [qemu-minimal](https://github.com/sbates130272/qemu-minimal) from its
 `ansible/playbooks/vm-rocm-golden.yml`: Ubuntu on a pinned mainline kernel with
 ROCm, a patched `amdgpu-dkms` for the emulated rocjitsu GPU, the ionic RDMA
 driver with SRQ and P4 for the emulated rocm-ernic NIC, and the SDXI driver and
-CLI. It is published as a bare ORAS artifact, not a container image:
+CLI. It is published as a bare ORAS artifact, not a container image, in a
+repository that holds every image qemu-minimal publishes, so its tags begin
+with its name:
 
-    docker.io/sbates130272/qemu-tool-rocm-golden
+    docker.io/sbates130272/qemu-tool-qcow-images:rocm-golden-<YYYYMMDD>.g<sha7>
+
+`rocm-golden-dma-buf`, in the same repository, is the same bake on a kernel
+with the `io_uring` `dma-buf` series; nothing here boots it.
+`docker.io/sbates130272/qemu-tool-rocm-golden`, where the guest was published
+before qemu-minimal 4.0.0, is frozen: its tags stay, and `latest` there will
+not move again.
 
 The build this repository tests against is `guest_qcow2` in `images.yml`. The
 compose smoke test in the Dockerfile Test workflow boots it behind the freshly
 built `ubuntu-qemu-libvfio-user`, `ubuntu-rocm-ernic` and
-`ubuntu-rocm-rocjitsu` containers.
+`ubuntu-rocm-rocjitsu` containers. The pin names the copy on `ghcr.io`, the
+same repository name and digest as on Docker Hub, because that test pulls
+with no login and Docker Hub rate-limits it; see
+[The GHCR Mirror](#1e-the-ghcr-mirror).
 
 To boot the same stack by hand, give qemu-tool the same fleet the workflow
 does. `compose/fleet.xml` names the containers and their counts but not the
-guest, so pass that from the pin; qemu-tool pulls it:
+guest, so pass that from the pin; qemu-tool pulls it. Install qemu-tool from
+its pin as well, which is what the workflow does: a bare `uv tool install
+qemu-tool` takes the newest release, and that is not always the one this
+repository drives.
 
 ```bash
-uv tool install qemu-tool
+tool=$(./ci-images-tool.py config ubuntu-qemu-libvfio-user --get qemu_minimal_commit)
+uv tool install \
+    "git+https://github.com/sbates130272/qemu-minimal@${tool}#subdirectory=qemu"
 ref=$(./ci-images-tool.py config ubuntu-qemu-libvfio-user --get guest_qcow2)
 qemu-tool quick-start up --xml compose/fleet.xml --fleet "backing-ref=${ref}"
 ```

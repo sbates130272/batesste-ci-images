@@ -81,35 +81,47 @@ defaults:
     libvfio_user_repo: https://gitlab.com/qemu-project/libvfio-user.git
     libvfio_user_commit: 9d0916ca667df86cd4a398dc3d0f2eca39a47fc0
     # The guest the compose smoke test boots behind these containers. This repo
-    # builds no guest: qemu-minimal bakes and publishes the one rocm-golden
-    # qcow2 as an ORAS artifact, and this names a build of it.
+    # builds no guest: qemu-minimal bakes and publishes rocm-golden as an ORAS
+    # artifact, and this names a build of it.
     #
-    # A dated tag, never `latest`: the guest's ernic and SDXI drivers are built
-    # from pinned commits, and a guest ahead of the servers here fails in ways
-    # that name nothing. Move it after a release of these images, once
-    # qemu-minimal has repinned to them and published.
+    # Since qemu-minimal 4.0.0 one repository holds every image it publishes,
+    # so the tag begins with the image's name: rocm-golden-<YYYYMMDD>.g<sha7>.
+    # rocm-golden-dma-buf beside it is the same bake on the io_uring dma-buf
+    # kernel, and nothing here boots it. The repository this used to name,
+    # qemu-tool-rocm-golden, is frozen: its `latest` is the guest of 2026-12-09
+    # and will not move again.
     #
-    # So this tag is *expected* to lag qemu_minimal_commit, and does today:
-    # g0a9f6c7 is the qemu-minimal the guest was baked from, and the pin below
-    # is seven commits ahead of it. That is the documented ordering -- server
-    # pins first, then qemu-minimal republishes a guest against them, then this
-    # takes it -- not drift. Do not "fix" it by matching the two by hand.
+    # A dated tag, never rocm-golden-latest: the guest's ernic and SDXI drivers
+    # are built from pinned commits, and a guest ahead of the servers here
+    # fails in ways that name nothing. Move it after a release of these images,
+    # once qemu-minimal has repinned to them and published.
     #
-    # Moved 2026-12-04, 20261119.gac6c325 -> 20261203.g0a9f6c7. Taken ahead of
-    # a release here rather than after one, which the paragraph above would
-    # normally forbid, because the contract this pin exists to protect did not
-    # move: at both 0a9f6c7e and the qemu-minimal the old guest was baked from,
-    # vm-rocm-golden.yml carries the same ernic_source_pin (90434a23) and the
-    # same ionic_kernel_pin (v7.2.6). The guest's drivers are therefore the
-    # ones it had, built against the same kernel. What the newer bake buys is
-    # the host side -- a no-password-login image, a bake that does not need a
-    # signing key, and the kernel-by-XML lane -- none of which the guest's
-    # agreement with these servers depends on.
+    # The g<sha7> is the qemu-minimal commit the guest was baked from. Nothing
+    # holds it to qemu_minimal_commit, which only selects the qemu-tool CLI,
+    # and the two differ today: the guest is from 22926c9 and the CLI is
+    # v3.1.0, well behind it. Do not "fix" that by matching the two by hand.
+    # qemu-tool 3.1.0 predates the named tag, so it renders this ref as an
+    # image with no build stamp and warns. The warning goes when the CLI moves
+    # to 4.x, which waits on a qemu-tool-action release that drives 4.x.
     #
-    # That reasoning is specific to this move. The next one goes back to
-    # waiting for a release, because the -sbates-fork tags all changed in this
-    # same commit and no guest has been baked against them yet.
-    guest_qcow2: docker.io/sbates130272/qemu-tool-rocm-golden:20261203.g0a9f6c7
+    # Moved 2026-12-16, qemu-tool-rocm-golden:20261203.g0a9f6c7 ->
+    # qemu-tool-qcow-images:rocm-golden-20261215.g22926c9, in the documented
+    # order: these images were released as 20261209.gf1eefd7, qemu-minimal
+    # moved every fleet to that set and rebaked, and this takes the result. At
+    # 22926c9 vm-rocm-golden.yml carries ernic_source_pin 2bf1d19 and
+    # sdxi_source_pin fc99487, which are rocm_ernic_commit and sdxi_commit
+    # here. It is the guest qemu-minimal v4.0.0's own fleets pin. Later bakes
+    # exist, and rocm-golden-latest moves to each one as it is published; no
+    # fleet pins any of them, so this does not either.
+    #
+    # On ghcr.io, not docker.io, where qemu-minimal publishes it. The compose
+    # test pulls this with no login, from a runner address it shares, and
+    # Docker Hub rate-limits that. The Registry Mirror workflow copies the
+    # repository across by digest, so this is the same artifact and the same
+    # referrer under the same tag. The cost is a day: a guest published to
+    # Docker Hub is not on GHCR until that workflow has next run, and
+    # version-scrub.sh says so when the tag this names is not there.
+    guest_qcow2: ghcr.io/sbates130272/qemu-tool-qcow-images:rocm-golden-20261215.g22926c9
 
 # Retention for `ci-images-tool.py prune`. Only the immutable, fingerprinted
 # date tags are ever candidates: every rolling alias (latest, the bare variant,
@@ -828,10 +840,9 @@ images:
       # is substantial -- io_uring_cmd phases 1 and 2, SDXI_IOC_DMABUF_COPY,
       # the INFO/STATS ioctls, MODULE_IMPORT_NS("DMA_BUF") for kernel >= 6.13,
       # and fc99487 itself taking the new io_uring task-work callback type --
-      # and none of it reaches a guest until qemu-minimal moves sdxi_source_pin
-      # to match and rebakes. Until it does, its tests/test_playbook_pins.py
-      # fails against this tag, which is the intended signal and not a problem
-      # to fix here.
+      # and none of it reached a guest until qemu-minimal moved sdxi_source_pin
+      # to match and rebaked. It did in v4.0.0: the guest guest_qcow2 names is
+      # built from this SHA.
       sdxi_commit:
         value: fc99487b8e7a46e58624b6e4a2d94c639763b680
         env: ROCM_SDXI_COMMIT
@@ -928,6 +939,18 @@ images:
       # vfu_setup_device_dma() takes a max_regions argument on master only, and
       # taking it is what retired vfu-max-dma-regions.patch. version-scrub.sh
       # follows whichever branch spdk_branch names, so this moves with master.
+      #
+      # No release can hold this pin yet. Asked again on 2026-12-16: v26.09 is
+      # the newest tag, the pin is 200-odd commits past it, and v26.09.x has no
+      # backports -- one commit, the version bump -- so it has the older
+      # libvfio-user submodule too. The first release ref that works is v27.01.
+      # v27.01-pre is not one: it only marks where that cycle opened. Moving to
+      # a tag also means a variant that does not abbreviate it, the way
+      # ubuntu-qemu-libvfio-user's does.
+      #
+      # Moved 2026-12-16, 5e718ba -> 93d7b81: four commits, none in lib/nvmf, so
+      # the three patches apply to the same text. The one with weight is the
+      # DPDK submodule moving to 26.07.
       spdk_repo:
         value: https://github.com/spdk/spdk.git
         env: SPDK_REPO
@@ -935,7 +958,7 @@ images:
         value: master
         env: SPDK_BRANCH
       spdk_commit:
-        value: 5e718baec525c8da03c4469cf1d55464fc580927
+        value: 93d7b8145d51751de5cb5f370ff3d350cc3b875e
         env: SPDK_COMMIT
       # Empty means "use the submodule", which is the default and the whole
       # reason this image does not layer on ubuntu-libvfio-user. Setting both
@@ -1077,8 +1100,8 @@ images:
       # uv-x86_64-unknown-linux-gnu.tar.gz at that release: move both
       # together. version-scrub.sh does not track it -- a consumer asked for a
       # pinned uv, and when it moves is theirs to ask for.
-      uv_version: "0.13.13"
-      uv_sha256: f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9  # pre-commit: ignore
+      uv_version: "0.13.16"
+      uv_sha256: 26978cb79bfc8ce241cbe9d991003bd83a261c4e585d54c8a02901ee4783f806  # pre-commit: ignore
     build_args:
       QEMU_REPO: "{qemu_repo}"
       QEMU_COMMIT: "{qemu_commit}"

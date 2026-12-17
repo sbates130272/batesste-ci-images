@@ -7,11 +7,11 @@
 # guest is published as a bare OCI artifact, so no container runtime is needed
 # to fetch it:
 #
-#   REPO=docker.io/sbates130272/qemu-tool-rocm-golden
+#   REPO=ghcr.io/sbates130272/qemu-tool-qcow-images
 #   mkdir vm && cd vm
-#   oras pull "$REPO:latest" && zstd -d --long=27 --rm ./*.qcow2.zst
+#   oras pull "$REPO:rocm-golden-latest" && zstd -d --long=27 --rm ./*.qcow2.zst
 #   # vm-info.json and the SSH keypair ride in a referrer, not in the artifact:
-#   oras pull "$REPO@$(oras discover --format json "$REPO:latest" \
+#   oras pull "$REPO@$(oras discover --format json "$REPO:rocm-golden-latest" \
 #       | jq -r '.referrers[0].digest')" && chmod 600 id_rsa
 #   docker run -v "$PWD:/output" ...   # rw: QEMU opens the disk rw
 #
@@ -201,9 +201,12 @@ RUN pipx install "ansible-core==${ANSIBLE_CORE_VERSION}" && \
     ansible-playbook --version && \
     ansible-galaxy --version
 
-# uv and uvx, for qemu-minimal, whose lanes run in this image and are moving
-# off pipx. It is here so a job does not fetch it with `curl | sh` or `pip
-# install uv` at run time, which is an unpinned download on every job.
+# uv and uvx, for qemu-minimal, whose workflows run in this image and, from
+# 4.0.0, install qemu-tool in it with `uv tool install`. It is here so a job
+# does not fetch it with `curl | sh` or `pip install uv` at run time, which is
+# an unpinned download on every job. Those workflows count on the binary and on
+# UV_TOOL_DIR and UV_TOOL_BIN_DIR below: all three are part of what this image
+# publishes, as the Docker CLI is.
 #
 # The upstream static binaries, pinned by version and checksum in images.yml
 # the way oras is pinned above -- bump both together. They go in

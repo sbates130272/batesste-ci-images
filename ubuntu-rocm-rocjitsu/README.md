@@ -440,6 +440,11 @@ now that the pin tracks a force-pushed branch:
   so it only bites interactive debugging.
 - Upstream ROCr has a one-queue scratch deadlock in `AcquireQueueMainScratch`
   -- not a rocjitsu defect, and not fixed here.
+- A GPU kernel that stores to the doorbell BAR of its *own* GPU hangs: QEMU
+  never announces a device's own BARs, so the store faults inside the emulator
+  and the wave is aborted with no fault interrupt. `sdma-ep` from rocm-xio on
+  the GPU is the test that hits it, at `c1beef0`:
+  [qemu-minimal#278](https://github.com/sbates130272/qemu-minimal/issues/278).
 
 ## Pin
 
